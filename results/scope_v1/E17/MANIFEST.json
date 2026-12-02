@@ -19,5 +19,6 @@
  "multiplicity": "Holm within metric over baseline contrasts (in_domain, source_oracle excluded), on Wald p from bootstrap SE",
  "prediction_sets": 848,
  "compute": "Kaggle kernel scope-e17-cluster-bootstrap (GPU session; bootstrap runs on its CPU cores)",
- "inputs": "scripts/scope_e17_kaggle.py bundle: _gather_predictions() order, inference_pool() labels and clusters"
+ "inputs": "scripts/scope_e17_kaggle.py bundle: _gather_predictions() order, inference_pool() labels and clusters",
+ "postprocess_2026-12-02": "Removed 168 rows for the cut-point ablations (latent_noanchor, regime_bias, same_regime), which are tested against the full model in E23/E28 and were never part of the benchmark family; Holm recomputed over the remaining contrasts. Bootstrap draws per cell depend only on the cluster count, so this equals a rerun with the ablations excluded (scope.run.E17 now excludes them)."
 }

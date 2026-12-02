@@ -492,7 +492,7 @@ def E17():
     from . import compare
     t0 = time.time(); pool = inference_pool().set_index("row_id"); files = _gather_predictions()
     rng = np.random.default_rng(C["bootstrap_seed"]); out = []
-    for (model, lab, tgt), g in files[files.protocol != "majority"].groupby(["model", "label", "target"]):
+    for (model, lab, tgt), g in files[~files.protocol.isin(["majority"] + ABLATIONS)].groupby(["model", "label", "target"]):
         ref = "source_only" if "source_only" in set(g.protocol) else "pooled_erm"
         if ref not in set(g.protocol) or g.protocol.nunique() < 2:
             continue
@@ -978,6 +978,74 @@ def E23C():
                           "multiplicity": "Holm within metric over the three ablation protocols vs latent_cuts; pooled_erm/source_only rows are descriptive"})
 
 
+def E23T():
+    """E28: ablations of the regime cut-point model for the transformers (BanglaBERT, XLM-R; Kaggle LOEO runs).
+    Same contrasts as E23C. Every protocol, the full model included, is restricted to the seeds the ablations were
+    run with (C["seeds"][:3]), so that the contrasts compare equal seed sets."""
+    from . import compare
+    t0 = time.time(); files = _gather_predictions(); seeds = list(C["seeds"][:3])
+    files = files[files.model.isin(["banglabert", "xlmr"]) & files.seed.isin(seeds)]
+    pidx = inference_pool().set_index("row_id"); rng = np.random.default_rng(C["bootstrap_seed"] + 28); out = []
+    keep_p = ["latent_cuts", "latent_noanchor", "regime_bias", "same_regime", "pooled_erm", "source_only"]
+    for (model, lab, tgt), g in files[files.protocol.isin(keep_p)].groupby(["model", "label", "target"]):
+        if "latent_cuts" not in set(g.protocol):
+            continue
+        ref_ids = pd.read_parquet(g[g.protocol == "latent_cuts"].iloc[0].file).row_id.to_numpy(); preds = {}
+        for _, r in g.iterrows():
+            preds.setdefault(r.protocol, []).append(pd.read_parquet(r.file).set_index("row_id").loc[ref_ids][r.col].to_numpy())
+        ycol = "y_r6" if lab == "r6" else "y_al"
+        cr = compare.cell(preds, pidx.loc[ref_ids, ycol].to_numpy(), pidx.loc[ref_ids, "cluster_id"].to_numpy(), "latent_cuts", 1000, rng)
+        cr.insert(0, "target", tgt); cr.insert(0, "label", lab); cr.insert(0, "model", model)
+        cr["n_seeds"] = cr.protocol.map({k: len(v) for k, v in preds.items()}); out.append(cr)
+    ct = pd.concat(out, ignore_index=True); ct["p_holm"] = np.nan
+    fam = ct.protocol.isin(["latent_noanchor", "regime_bias", "same_regime"]) & ct.p_wald.notna()
+    for (m_, mt), g in ct[fam].groupby(["model", "metric"]):
+        ct.loc[g.index, "p_holm"] = compare.holm(g.p_wald.to_numpy())
+    _write("E28", "ablation_contrasts_vs_latent_cuts_transformers.csv", ct)
+    _manifest("E28", t0, {"seeds": seeds, "models": ["banglabert", "xlmr"], "reference": "latent_cuts",
+                          "clusters": "publisher/channel (inference_pool)", "draws": 1000,
+                          "multiplicity": "Holm within (model, metric) over the three ablation protocols vs latent_cuts; pooled_erm/source_only rows descriptive",
+                          "inputs": "Kaggle LOEO transformer predictions (E10/E28/E29 units)"})
+
+
+ABLATIONS = ["latent_noanchor", "regime_bias", "same_regime"]  # tested against the full cut-point model in E23/E28, not in the benchmark family
+
+
+def _jackknife_contrasts(pool):
+    """Leave-one-cluster-out jackknife t-tests for the benchmark protocol contrasts (E24 M-08)."""
+    from . import e24
+    from . import compare
+    files = _gather_predictions(); pidx = pool.set_index("row_id"); out = []
+    for (model, lab, tgt), gg in files[~files.protocol.isin(["majority"] + ABLATIONS)].groupby(["model", "label", "target"]):
+        if "source_only" not in set(gg.protocol):
+            continue
+        ref_ids = pd.read_parquet(gg.iloc[0].file).row_id.to_numpy(); P = {}
+        for _, r in gg.iterrows():
+            P.setdefault(r.protocol, []).append(pd.read_parquet(r.file).set_index("row_id").loc[ref_ids][r.col].to_numpy())
+        P = {k: np.mean(v, axis=0) for k, v in P.items()}
+        y = pidx.loc[ref_ids, "y_r6" if lab == "r6" else "y_al"].to_numpy(); cl = pidx.loc[ref_ids, "cluster_id"].to_numpy()
+        pairs = [(p, "source_only") for p in P if p not in ("source_only", "in_domain", "source_oracle")]
+        if {"latent_cuts", "pooled_erm"} <= set(P):
+            pairs.append(("latent_cuts", "pooled_erm"))
+        for pr, ref in pairs:
+            for mt in ("auroc", "nll"):
+                d0, se, p, G = e24.jackknife_contrast(y, cl, P[ref], P[pr], mt)
+                out.append({"model": model, "label": lab, "target": tgt, "protocol": pr, "reference": ref, "metric": mt,
+                            "diff": d0, "se_jack": se, "p_jack_t": p, "clusters": G})
+    jk = pd.DataFrame(out); jk["p_holm_jack"] = np.nan
+    fam = jk.p_jack_t.notna() & ~jk.protocol.isin(["source_mlls"])
+    for mt, gg in jk[fam].groupby("metric"):
+        jk.loc[gg.index, "p_holm_jack"] = compare.holm(gg.p_jack_t.to_numpy())
+    return jk
+
+
+def E24J():
+    """Re-run only the E24 jackknife contrasts (after new LOEO seeds); other E24 outputs are unchanged."""
+    t0 = time.time(); jk = _jackknife_contrasts(inference_pool())
+    _write("E24", "protocol_contrasts_jackknife.csv", jk)
+    _manifest("E24J", t0, {"output": "results/scope_v1/E24/protocol_contrasts_jackknife.csv", "jackknife": "leave-one-cluster-out, t with G-1 df, Holm within metric (prior correction excluded)", "excluded": ABLATIONS})
+
+
 def E24():
     """Reviewer-requested robustness analyses (scope.e24); no model is retrained."""
     from . import e24, e19, decompose
@@ -1041,28 +1109,7 @@ def E24():
                                                      for k, a_ in (("lo", 2.5), ("hi", 97.5))}).reset_index()
     _write("E24", "scl_news_nonanchor.csv", summ.merge(ci, on=["scorer", "env", "label"]))
     # (M-08) publisher-cluster jackknife t-tests for the protocol contrasts
-    from . import compare
-    files = _gather_predictions(); pidx = pool.set_index("row_id"); out = []
-    for (model, lab, tgt), gg in files[~files.protocol.isin(["majority"])].groupby(["model", "label", "target"]):
-        if "source_only" not in set(gg.protocol):
-            continue
-        ref_ids = pd.read_parquet(gg.iloc[0].file).row_id.to_numpy(); P = {}
-        for _, r in gg.iterrows():
-            P.setdefault(r.protocol, []).append(pd.read_parquet(r.file).set_index("row_id").loc[ref_ids][r.col].to_numpy())
-        P = {k: np.mean(v, axis=0) for k, v in P.items()}
-        y = pidx.loc[ref_ids, "y_r6" if lab == "r6" else "y_al"].to_numpy(); cl = pidx.loc[ref_ids, "cluster_id"].to_numpy()
-        pairs = [(p, "source_only") for p in P if p not in ("source_only", "in_domain", "source_oracle")]
-        if {"latent_cuts", "pooled_erm"} <= set(P):
-            pairs.append(("latent_cuts", "pooled_erm"))
-        for pr, ref in pairs:
-            for mt in ("auroc", "nll"):
-                d0, se, p, G = e24.jackknife_contrast(y, cl, P[ref], P[pr], mt)
-                out.append({"model": model, "label": lab, "target": tgt, "protocol": pr, "reference": ref, "metric": mt,
-                            "diff": d0, "se_jack": se, "p_jack_t": p, "clusters": G})
-    jk = pd.DataFrame(out); jk["p_holm_jack"] = np.nan
-    fam = jk.p_jack_t.notna() & ~jk.protocol.isin(["source_mlls"])
-    for mt, gg in jk[fam].groupby("metric"):
-        jk.loc[gg.index, "p_holm_jack"] = compare.holm(gg.p_jack_t.to_numpy())
+    jk = _jackknife_contrasts(pool)
     _write("E24", "protocol_contrasts_jackknife.csv", jk)
     _manifest("E24", t0, {"clusters": "publisher (inference_pool)", "binarisation_crossfit": "5 publisher folds x 20 repeats",
                           "component_link_bootstrap": "500 draws over anchor publishers", "scl_nonanchor_bootstrap": 300,
@@ -1271,7 +1318,7 @@ def E32():
                           "prediction_sets": int(len(files)), "auroc_note": "AUROC is invariant to the (monotone) prior correction"})
 
 
-EXPS = {"E32": E32, "E31": E31, "E30": E30, "E27": E27, "E26": E26, "E4T": lambda: E4("E4T", "trigger"), "E24": E24, "E21S": E21S, "E23C": E23C, "E23": E23, "E22": E22, "E21": E21,"E20": E20,"E19": E19,"E0": E0, "E1": E1, "E2": E2, "E3": E3, "E4": E4, "E5": E5, "E7": E7, "E10": E10, "E10T": E10T, "E11": E11, "E13": E13, "E14": E14, "E15": E15, "E16": E16, "E17": E17, "E18": E18}
+EXPS = {"E24J": E24J, "E23T": E23T, "E32": E32, "E31": E31, "E30": E30, "E27": E27, "E26": E26, "E4T": lambda: E4("E4T", "trigger"), "E24": E24, "E21S": E21S, "E23C": E23C, "E23": E23, "E22": E22, "E21": E21,"E20": E20,"E19": E19,"E0": E0, "E1": E1, "E2": E2, "E3": E3, "E4": E4, "E5": E5, "E7": E7, "E10": E10, "E10T": E10T, "E11": E11, "E13": E13, "E14": E14, "E15": E15, "E16": E16, "E17": E17, "E18": E18}
 
 if __name__ == "__main__":
     todo = sys.argv[1:] or ["all"]

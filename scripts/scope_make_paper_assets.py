@@ -385,9 +385,9 @@ if parts:
         tex_table(t, name, caption, label, "ll" + "r" * (t.shape[1] - 2), wide=True)
 
     bench_table("auroc", ["source_only", "pooled_erm", "group_dro", "iw_source", "iw_pooled", "latent_cuts", "in_domain"], "tab_loeo",
-                r"AUROC of models retrained leave-one-environment-out under the published label $Y$ (left block) and the aligned label $Y^\star$ (right block), mean over three seeds. Training excludes the held-out cell and every title that occurs in it. Prior corrections leave AUROC unchanged and are omitted. \emph{Regime cuts}: the latent-intensity model of Section~\ref{sec:latent}. \emph{In domain} uses target labels (cluster-grouped cross-fitting) and is a reference, not a baseline. YT-B: BanglaClick YouTube; YT-C: BaitBuster YouTube.", "tab:loeo")
+                r"AUROC of models retrained leave-one-environment-out under the published label $Y$ (left block) and the aligned label $Y^\star$ (right block), mean over seeds (TF-IDF three, transformers five). Training excludes the held-out cell and every title that occurs in it. Prior corrections leave AUROC unchanged and are omitted. \emph{Regime cuts}: the latent-intensity model of Section~\ref{sec:latent}. \emph{In domain} uses target labels (cluster-grouped cross-fitting) and is a reference, not a baseline. YT-B: BanglaClick YouTube; YT-C: BaitBuster YouTube.", "tab:loeo")
     bench_table("nll", ["majority", "source_only", "source_mlls", "source_oracle", "pooled_erm", "group_dro", "iw_source", "iw_pooled", "latent_cuts"], "supp_tab_loeo_nll",
-                r"Log loss of the LOEO models (mean over three seeds). \emph{Source + MLLS prior}: source-only model with its prior moved to the MLLS estimate from unlabelled target scores. \emph{Oracle prior} uses the true target prevalence and is a reference.", "tab:s-loeo-nll")
+                r"Log loss of the LOEO models (mean over seeds: TF-IDF three, transformers five). \emph{Source + MLLS prior}: source-only model with its prior moved to the MLLS estimate from unlabelled target scores. \emph{Oracle prior} uses the true target prevalence and is a reference.", "tab:s-loeo-nll")
     base5 = ["source_only", "pooled_erm", "group_dro", "iw_source", "iw_pooled"]
     tf = bm[bm.model == "tfidf_lr"].pivot_table(index=["label", "target"], columns="protocol", values="auroc")
     gain = (tf.loc["aligned"] - tf.loc["r6"]).loc[["banglaclick:news", "banglaclick:facebook", "banglaclick:twitter"], base5]
@@ -835,7 +835,7 @@ if (R / "E17/protocol_contrasts_cluster_bootstrap.csv").exists():
                         r[TSHORT[tg]] = cell(v.iloc[0]) if len(v) else "--"
                     rows.append(r)
         tex_table(pd.DataFrame(rows), "tab_latent_vs_pooled",
-                  "Regime cut-point model minus pooled ERM (the nested equal-cut model) under leave-one-environment-out training: paired differences over three seeds with publisher/channel-cluster bootstrap. $^{*}$Holm-adjusted $p<0.05$ within each metric over all paired contrasts. Positive AUROC and negative NLL differences favour the cut-point model. Clusters: Facebook 26, YT-B 10, YT-C 13.",
+                  "Regime cut-point model minus pooled ERM (the nested equal-cut model) under leave-one-environment-out training: paired differences over seeds (TF-IDF three, transformers five) with publisher/channel-cluster bootstrap. $^{*}$Holm-adjusted $p<0.05$ within each metric over all paired contrasts. Positive AUROC and negative NLL differences favour the cut-point model. Clusters: Facebook 26, YT-B 10, YT-C 13.",
                   "tab:latent", "lll" + "r" * len(TGTS), wide=True)
         for m, k in FAM.items():
             for lab, lk in (("r6", "Rsix"), ("aligned", "Al")):
@@ -1250,3 +1250,117 @@ if (R / "E32/prior_corrected_summary.csv").exists():
 with open(PAPER / "numbers.tex", "a", encoding="utf-8") as fh:
     fh.write(W)
 print("S5 assets written;", W.count("newcommand"), "macros")
+
+# ---------------------------------------------------------------- E27: human source-guideline audit of the target platforms
+W = ""
+if (R / "E27/audit_vs_identification.csv").exists():
+    import json as _json
+    aq = _json.load(open(R / "E27/audit_quality.json")); ag = _json.load(open(R / "E27/annotator_qa.json"))
+    st, agr = ag["structure"], ag["agreement"]
+    W += nm("AudItems", str(aq["items"])) + nm("AudRatings", f"{3 * aq['items']:,}") + nm("AudGoldN", str(aq["gold_n"]))
+    W += nm("AudFleiss", f"{agr['fleiss_kappa']:.2f}") + nm("AudFleissLo", f"{agr['fleiss_kappa_ci95'][0]:.2f}") + nm("AudFleissHi", f"{agr['fleiss_kappa_ci95'][1]:.2f}")
+    W += nm("AudRefKappa", f"{agr['reference_banglabait_fleiss_kappa']:.2f}")
+    W += nm("AudGoldKappa", f"{agr['gold_majority_cohen_kappa']:.2f}") + nm("AudGoldKappaLo", f"{agr['gold_majority_cohen_kappa_ci95'][0]:.2f}") + nm("AudGoldKappaHi", f"{agr['gold_majority_cohen_kappa_ci95'][1]:.2f}")
+    fb_ = agr["fleiss_kappa_by_block"]
+    W += nm("AudFleissFb", f"{fb_['facebook']:.2f}") + nm("AudFleissTw", f"{fb_['twitter']:.2f}") + nm("AudFleissNews", f"{fb_['news_nonanchor']:.2f}") + nm("AudFleissYt", f"{fb_['youtube']:.2f}")
+    gc = agr["gold_confusion"]
+    W += nm("AudGoldNegToPos", str(gc["bb0_major1"])) + nm("AudGoldNeg", str(gc["bb0_major0"] + gc["bb0_major1"])) + nm("AudGoldPosToNeg", str(gc["bb1_major0"])) + nm("AudGoldPos", str(gc["bb1_major0"] + gc["bb1_major1"]))
+    for k_, w_ in (("A1", "One"), ("A2", "Two"), ("A3", "Three")):
+        W += nm(f"Aud{w_}Prev", f"{100 * st[k_]['prevalence_overall']:.0f}") + nm(f"Aud{w_}GoldKappa", f"{st[k_]['gold_cohen_kappa']:.2f}") + nm(f"Aud{w_}GoldSpec", f"{st[k_]['gold_specificity']:.2f}")
+    W += nm("AudDsKappa", f"{aq['ds_gold_crossfit_kappa']:.2f}") + nm("AudDsAgree", f"{aq['ds_gold_crossfit_agreement']:.2f}")
+    W += nm("AudLlmKappa", f"{aq['llm_gold_cohen_kappa']:.2f}") + nm("AudMajLlmKappa", f"{aq['maj_a2a3_llm_gold_kappa']:.2f}") + nm("AudLlmVsTwoKappa", f"{aq['llm_vs_r2_kappa']:.2f}")
+    W += nm("AudMajPrevNews", f"{agr['majority_prevalence_by_block']['news_nonanchor']:.2f}") + nm("AudDsPrevNews", f"{aq['ds_prev_by_block']['news_nonanchor']:.2f}")
+    W += nm("AudDsPrevTw", f"{aq['ds_prev_by_block']['twitter']:.2f}")
+    av = pd.read_csv(R / "E27/audit_vs_identification.csv")
+    HUMAN = ["majority", "ds_soft", "ds_hard", "a2a3"]; ALLV = HUMAN + ["llm", "maj_a2a3_llm"]
+    W += nm("AudVariants", str(len(HUMAN))) + nm("AudVariantsAll", str(len(ALLV)))
+    ok3 = av[av.block.isin(["facebook", "youtube", "news_nonanchor"]) & av.labels.isin(ALLV)]
+    W += nm("AudThreeAboveN", str(int(ok3.ci_above_chance.sum()))) + nm("AudThreeInSetN", str(int(ok3.point_in_ALM_set.sum()))) + nm("AudThreeN", str(len(ok3)))
+    fbw = av[(av.block == "facebook") & av.labels.isin(ALLV)]
+    lo_ = fbw[fbw.scorer.isin(["tfidf_lr", "banglabert"])].minus_src_auroc
+    W += nm("AudFbLossMin", f"{-lo_.max():.2f}") + nm("AudFbLossMax", f"{-lo_.min():.2f}")
+    xl_ = fbw[fbw.scorer == "xlmr"].minus_src_auroc
+    W += nm("AudFbXlmrDiffMin", f"{xl_.min():+.2f}") + nm("AudFbXlmrDiffMax", f"{xl_.max():+.2f}")
+    nw = av[av.block == "news_nonanchor"]
+    for v_, k_ in (("majority", "Maj"), ("ds_hard", "Ds"), ("maj_a2a3_llm", "MajLlm")):
+        d_ = nw[nw.labels == v_].minus_src_auroc
+        W += nm(f"AudNews{k_}DiffMin", f"{d_.min():+.3f}") + nm(f"AudNews{k_}DiffMax", f"{d_.max():+.3f}")
+    tw = av[(av.block == "twitter") & av.labels.isin(HUMAN)]
+    W += nm("AudTwBelowN", str(int((tw.auroc < tw.auroc_ALM_lo).sum()))) + nm("AudTwN", str(len(tw))) + nm("AudTwOverlapN", str(int(tw.ci_overlaps_ALM_cs.sum())))
+    W += nm("AudTwMajMin", f3(tw[tw.labels == "majority"].auroc.min())) + nm("AudTwMajMax", f3(tw[tw.labels == "majority"].auroc.max()))
+    BL = {"facebook": "Facebook", "youtube": "YouTube (B)", "news_nonanchor": "News (non-anchor)", "twitter": "Twitter"}
+    def ci_(r):
+        return f"{r.auroc:.2f} [{r.auroc_lo:.2f}, {min(r.auroc_hi_clip, 1):.2f}]"
+    rows = []
+    for b_, bn_ in BL.items():
+        for m_ in ("tfidf_lr", "banglabert", "xlmr"):
+            g_ = av[(av.block == b_) & (av.scorer == m_)].set_index("labels")
+            rng_ = g_.loc[HUMAN, "auroc"]
+            rows.append([bn_ if m_ == "tfidf_lr" else "", MNAME[m_], ci_(g_.loc["majority"]), ci_(g_.loc["ds_hard"]), f"{rng_.min():.2f}--{rng_.max():.2f}",
+                         ci_(g_.loc["maj_a2a3_llm"]), f"[{g_.auroc_ALM_lo.iloc[0]:.2f}, {g_.auroc_ALM_hi.iloc[0]:.2f}]", f3(g_.src_auroc.iloc[0])])
+    tex_table(pd.DataFrame(rows, columns=["Block", "Scorer", "Majority (primary)", "Dawid--Skene", "Human range", "A2+A3+LLM", "AL+M set", "Source"]), "tab_audit",
+              r"Source-construct AUROC of the anchor-blind source models on " + str(aq["items"]) + r" target items labelled under the source (BanglaBait) guideline by three annotators: difference estimator, Eq.~\eqref{eq:diff}, with level-stratified sampling of 100 items per block and design-based 95\% intervals; mean over scorer seeds (TF-IDF three, transformers five). \emph{Majority}: majority of the three annotators (pre-specified primary label). \emph{Dawid--Skene}: annotator-error model thresholded at 0.5 (post hoc). \emph{Human range}: range of the point estimate over the four human label constructions (majority, Dawid--Skene soft and hard, mean of the two annotators with gold $\kappa>0.2$). \emph{A2+A3+LLM}: majority of two annotators and a disclosed LLM rater (sensitivity only). AL+M set: identified set of Table~\ref{tab:identscorers} for the whole cell (for news: all BanglaClick news). Source: held-out source AUROC.",
+              "tab:audit", "llrrrrrr", wide=True)
+    with open(PAPER / "numbers.tex", "a", encoding="utf-8") as fh:
+        fh.write(W)
+    print("E27 assets written;", W.count("newcommand"), "macros")
+
+# ---------------------------------------------------------------- E28: ablations of the cut-point model for the transformers
+W = ""
+if (R / "E28/ablation_contrasts_vs_latent_cuts_transformers.csv").exists():
+    a28 = pd.read_csv(R / "E28/ablation_contrasts_vs_latent_cuts_transformers.csv")
+    ts_ = pd.read_csv(R / "E10/loeo_transformer_summary.csv")
+    AB = [("regime_bias", r"$-$cuts", "NoCut"), ("latent_noanchor", r"$-$anchors", "NoAnc"), ("same_regime", r"$-$other reg.", "Same"),
+          ("pooled_erm", "Pooled ERM", "Pool"), ("source_only", "Source", "Src")]
+    rows = []
+    for m_ in ("banglabert", "xlmr"):
+        for lab in ("r6", "aligned"):
+            for tg in CELLS5 + ["baitbuster:youtube"]:
+                for met in ("auroc", "nll"):
+                    full = ts_[(ts_.model == m_) & (ts_.label == lab) & (ts_.target == tg) & (ts_.protocol == "latent_cuts")]
+                    if not len(full):
+                        continue
+                    r = [MNAME[m_] if (lab == "r6" and tg == CELLS5[0] and met == "auroc") else "",
+                         ("$Y$" if lab == "r6" else "$Y^{*}$") if tg == CELLS5[0] and met == "auroc" else "",
+                         ENAME[tg] if met == "auroc" else "", "AUROC" if met == "auroc" else "NLL", f3(full[met].iloc[0])]
+                    for pr, _, pk in AB:
+                        c_ = a28[(a28.model == m_) & (a28.label == lab) & (a28.target == tg) & (a28.protocol == pr) & (a28.metric == met)]
+                        if not len(c_):
+                            r.append("--"); continue
+                        s = f"{c_['diff'].iloc[0]:+.3f}"
+                        if pr in ("regime_bias", "latent_noanchor", "same_regime") and c_.p_holm.iloc[0] < 0.05:
+                            s += "$^{*}$"
+                        r.append(s)
+                    rows.append(r)
+    tex_table(pd.DataFrame(rows, columns=["Model", "Label", "Target", "Metric", "Full"] + [n for _, n, _ in AB]), "tab_ablation_tf",
+              r"Ablation of the regime cut-point model for the transformers (leave-one-environment-out). \emph{Full}: the cut-point model, mean over five seeds. Other columns: protocol minus full model on the three seeds the ablations were run with (42, 137, 2718), paired by item; positive AUROC and negative NLL differences favour the ablated or alternative protocol. $^{*}$Holm-adjusted $p<0.05$ (paired publisher/channel-cluster bootstrap, 1,000 draws; family: the three ablations within model and metric). Columns as in Table~\ref{tab:ablation}.",
+              "tab:ablationtf", "llll" + "r" * (1 + len(AB)), wide=True)
+    fam = a28[a28.protocol.isin(["regime_bias", "latent_noanchor", "same_regime"]) & a28.p_holm.notna()]
+    for _, c_ in a28[a28.metric.isin(["auroc", "nll"])].iterrows():
+        if c_.target in TK and c_.protocol in [p for p, _, _ in AB]:
+            W += nm(f"AblTf{FAM[c_.model]}{'Rsix' if c_.label == 'r6' else 'Al'}{TK[c_.target]}{dict((p, k) for p, _, k in AB)[c_.protocol]}{'Auc' if c_.metric == 'auroc' else 'Nll'}", f"{c_['diff']:+.3f}")
+    W += nm("AblTfSigN", str(int((fam.p_holm < .05).sum()))) + nm("AblTfFamN", str(len(fam)))
+    for pr, _, pk in AB:
+        for met, mk in (("auroc", "Auc"), ("nll", "Nll")):
+            d_ = a28[(a28.protocol == pr) & (a28.metric == met)]
+            sig = d_[d_.p_holm < .05] if pr in ("regime_bias", "latent_noanchor", "same_regime") else d_.iloc[0:0]
+            W += nm(f"AblTf{pk}{mk}Min", f"{d_['diff'].min():+.3f}") + nm(f"AblTf{pk}{mk}Max", f"{d_['diff'].max():+.3f}") + nm(f"AblTf{pk}{mk}Med", f"{d_['diff'].median():+.3f}")
+            W += nm(f"AblTf{pk}{mk}SigN", str(len(sig))) + nm(f"AblTf{pk}{mk}N", str(len(d_)))
+            if pr in ("regime_bias", "latent_noanchor", "same_regime"):
+                good = (sig["diff"] > 0) if met == "auroc" else (sig["diff"] < 0)
+                W += nm(f"AblTf{pk}{mk}SigBetter", str(int(good.sum())))
+    with open(PAPER / "numbers.tex", "a", encoding="utf-8") as fh:
+        fh.write(W)
+    print("E28 assets written;", W.count("newcommand"), "macros")
+
+# ---------------------------------------------------------------- seed variation of the LOEO models
+W = ""
+_k = ["model", "label", "target", "protocol"]
+_tf = pd.read_csv(R / "E10/loeo_tfidf_results.csv").groupby(_k).auroc.std()
+_tr = pd.read_csv(R / "E10/loeo_transformer_results.csv").groupby(_k).auroc.std()
+_mx = _tr.idxmax()
+W += nm("SeedSdTf", f3(_tf.median())) + nm("SeedSdTr", f3(_tr.median())) + nm("SeedSdMax", f3(max(_tf.max(), _tr.max())))
+W += nm("SeedSdMaxWhere", f"{MNAME[_mx[0]]} {PNAME[_mx[3]]} on {ENAME[_mx[2]]}" if _tr.max() >= _tf.max() else "TF-IDF")
+with open(PAPER / "numbers.tex", "a", encoding="utf-8") as fh:
+    fh.write(W)
+print("seed-variation macros written")
