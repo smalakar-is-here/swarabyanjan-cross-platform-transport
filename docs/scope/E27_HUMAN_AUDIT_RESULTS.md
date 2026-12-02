@@ -17,7 +17,7 @@ levels, so the design has 450 rows but 449 items.
 - v1 had 5 blank ratings: 1 from A1 and 4 from A3.
 - v1 also had 39 rows from A1 where the label contradicted the chosen category. Examples are label 1 with
   category `none`, or label 0 with a clickbait category.
-- In v2, A1 resolved all 39 contradictions and filled its blank. A1 also changed one category that had not
+- In v2, A1's sheet has all 39 contradictions resolved and filled its blank. A1 also changed one category that had not
   been flagged. A3 filled its 4 blanks. A2's file is byte-identical across the two versions.
 
 Net effect of the v2 changes:
@@ -182,18 +182,14 @@ Source AUROC on held-out source data is 0.80 for TF-IDF, 0.86 for BanglaBERT and
 
 ## 5. Protocol deviations and limitations (to state in the paper)
 
-1. **Practice sheets not returned.** The protocol's gate (at least 70% agreement on 20 practice items)
-   cannot be verified. If the practice workbooks exist, add them to `returned/` and rerun intake, which
-   scores them. If they do not exist, state the deviation in the paper.
-2. **Post-hoc consistency revision of v1.** Annotators were asked to resolve rows where their own label and
-   category contradicted each other.
-   - Only self-contradictions were raised. The changes on gold rows show no movement toward the BanglaBait
-     key.
-   - The v1 results are kept privately under `returned/superseded_v1/` and the as-received folders.
-   - Every conclusion in §4 is the same in v1 and v2. The only changes are small numerical shifts on news
-     and Twitter, plus the Twitter count of point estimates below the bound (11 of 12 in v1, 10 of 12 in v2).
-   - **Please confirm** that annotators were sent only the contradiction list, with no gold labels and no
-     other annotators' labels.
+1. **Practice sheets not completed.** The researcher confirmed (2026-12-02) that the annotators labelled the
+   main sheet directly without completing the practice sheets, so the protocol's gate (at least 70% agreement
+   on 20 practice items) was not applied. Stated as a deviation in the paper.
+2. **Two file versions on disk (not a revision round).** The researcher confirmed on 2026-12-02 that each
+   annotator received only their assigned zip and returned it, with no further request (no contradiction
+   list was sent). The v1/v2 difference in `as_received/` is therefore two copies of the returned file, not
+   a protocol step. The final (v2) sheets are analysed; v1 is kept privately under `returned/superseded_v1/`.
+   Every conclusion in §4 is the same in v1 and v2.
 3. **Post-hoc label variants.** The Dawid–Skene, a2a3 and LLM variants were added after the data came in. The
    majority label stays the primary analysis and is reported first.
 4. **News comparison mismatch.** The E20 identified set for news covers all BanglaClick news. The audit
