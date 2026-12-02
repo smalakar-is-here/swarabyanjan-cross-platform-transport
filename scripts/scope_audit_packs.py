@@ -170,7 +170,9 @@ def _read_returned(path: Path, id_col: str) -> pd.DataFrame:
     return df.rename(columns={"ID": id_col})
 
 
-def intake():
+def intake(allow_missing: bool = False):
+    """allow_missing: convert sheets whose only problem is unlabelled items (kept as blank = missing rating).
+    This is a recorded deviation from the protocol's "return to annotator" rule, used for a provisional E27 run."""
     ann = paths.private_root() / "annotation"; ret = ann / "returned"; ret.mkdir(exist_ok=True)
     pk = pd.read_csv(ann / "practice_key_PRIVATE.csv")
     for k in (1, 2, 3):
@@ -192,8 +194,10 @@ def intake():
         elif not (d.text.astype(str) == orig.text.astype(str)).all():
             problems.append("text column changed")
         lab = pd.to_numeric(d.label_0_1, errors="coerce")
-        if lab.isna().any():
+        if lab.isna().any() and not allow_missing:
             problems.append(f"{int(lab.isna().sum())} items without a label")
+        elif lab.isna().any():
+            print(f"{aid} main: WARNING {int(lab.isna().sum())} items without a label kept as missing (--allow-missing)")
         if not lab.dropna().isin([0, 1]).all():
             problems.append("labels other than 0/1")
         bad_cat = d.category.dropna()[~d.category.dropna().isin(CATS)]
@@ -210,4 +214,7 @@ def intake():
 
 
 if __name__ == "__main__":
-    {"build": build, "intake": intake}[sys.argv[1]]()
+    if sys.argv[1] == "intake":
+        intake(allow_missing="--allow-missing" in sys.argv[2:])
+    else:
+        {"build": build}[sys.argv[1]]()

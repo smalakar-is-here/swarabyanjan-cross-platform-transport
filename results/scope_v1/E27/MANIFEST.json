@@ -1,0 +1,35 @@
+{
+ "experiment": "E27",
+ "scope_version": "1.0.0",
+ "wall_seconds": 29.0,
+ "config_sha256": "22053e3efd0c674c5db8aa24a4855b991b235dbae24125e161d11874d12aa2a4",
+ "python": "3.13.3",
+ "platform": "Windows-11-10.0.26300-SP0",
+ "versions": {
+  "numpy": "2.2.4",
+  "pandas": "2.2.3",
+  "scikit-learn": "1.7.0",
+  "scipy": "1.15.3",
+  "statsmodels": "0.15.0"
+ },
+ "outputs": [
+  "MANIFEST_design.json",
+  "annotator_qa.json",
+  "audit_design.csv",
+  "audit_design_summary.csv",
+  "audit_estimates_by_seed.csv",
+  "audit_estimates_summary.csv",
+  "audit_quality.json",
+  "audit_vs_identification.csv"
+ ],
+ "returned_sheets": [
+  "sheet_annotator_1.csv",
+  "sheet_annotator_2.csv",
+  "sheet_annotator_3.csv"
+ ],
+ "estimator": "difference (Eq. 8), stratified by level",
+ "label_variants": "majority = pre-specified primary; ds_soft/ds_hard/a2a3 = post-hoc sensitivity; llm/maj_a2a3_llm = disclosed LLM rater (E27_LLM_RATER_PROTOCOL.md)",
+ "missing_ratings": 0,
+ "working_link": "flexible SCL fitted on all news anchors per scorer seed",
+ "seed_aggregation": "mean of estimates and of design SEs over seeds"
+}

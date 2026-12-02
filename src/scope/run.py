@@ -290,6 +290,39 @@ def E27():
     for b_ in ("facebook", "twitter", "youtube", "news_nonanchor"):
         r_ = R[m.audit_id.isin(k[k.block == b_].audit_id).to_numpy()]
         qa[f"fleiss_kappa_{b_}"] = e27.fleiss_kappa(r_)
+    # label variants. Primary (pre-specified, ANNOTATION_PROTOCOL.md s3.4): majority of three.
+    # Sensitivity (added after the returned sheets showed low agreement; reported as such):
+    #   ds_soft  - posterior P(Y*=1) from a gold-anchored Dawid-Skene model (annotator sens/spec, block prevalence);
+    #   ds_hard  - that posterior thresholded at 0.5;
+    #   a2a3     - mean label of the two annotators whose gold kappa exceeds 0.2 (soft: 0, .5, 1).
+    ki = key.drop_duplicates("audit_id").set_index("audit_id"); blk = ki.loc[m.audit_id, "block"].to_numpy()
+    gl = np.where(blk == "gold", ki.loc[m.audit_id, "bb_label"].to_numpy(float), np.nan)
+    ds = e27.dawid_skene(R, blk, gl); oof = e27.ds_gold_crossfit(R, blk, gl.copy())
+    ds_free = e27.dawid_skene(R, blk, None)
+    g_ = ~np.isnan(gl)
+    qa.update({"ds_sens": ds["sens"].tolist(), "ds_spec": ds["spec"].tolist(), "ds_prev_by_block": ds["prev"],
+               "ds_gold_crossfit_kappa": e27.cohen_kappa((oof[g_] > .5).astype(float), gl[g_]),
+               "ds_gold_crossfit_agreement": float(np.mean((oof[g_] > .5) == gl[g_])),
+               "ds_gold_crossfit_auroc": float(M.auroc(gl[g_], oof[g_])),
+               "ds_unanchored_gold_kappa": e27.cohen_kappa((ds_free["posterior"][g_] > .5).astype(float), gl[g_])})
+    for ai in range(R.shape[1]):
+        gg = g_ & ~np.isnan(R[:, ai])
+        qa[f"gold_cohen_kappa_r{ai+1}"] = e27.cohen_kappa(R[gg, ai], gl[gg])
+    variants = pd.DataFrame({"audit_id": m.audit_id, "majority": m.y_major, "ds_soft": ds["posterior"],
+                             "ds_hard": (ds["posterior"] > .5).astype(float), "a2a3": np.nanmean(R[:, 1:3], axis=1)})
+    # disclosed LLM rater (docs/scope/E27_LLM_RATER_PROTOCOL.md): sensitivity only, never counted as a human annotator
+    llm_f = ann / "returned" / "llm_rater_claude-opus-5-5.csv"
+    if llm_f.exists():
+        ll = m[["audit_id"]].merge(pd.read_csv(llm_f)[["audit_id", "label_0_1"]], on="audit_id", how="left").label_0_1.to_numpy(float)
+        qa["llm_gold_cohen_kappa"] = e27.cohen_kappa(ll[g_], gl[g_]); qa["llm_gold_agreement"] = float(np.mean(ll[g_] == gl[g_]))
+        qa["llm_gold_sensitivity"] = float(np.mean(ll[g_ & (gl == 1)])); qa["llm_gold_specificity"] = float(1 - np.mean(ll[g_ & (gl == 0)]))
+        for ai in range(R.shape[1]):
+            ok = ~np.isnan(R[:, ai]); qa[f"llm_vs_r{ai+1}_kappa"] = e27.cohen_kappa(ll[ok], R[ok, ai])
+        R3 = np.column_stack([R[:, 1], R[:, 2], ll]); qa["fleiss_kappa_a2_a3_llm"] = e27.fleiss_kappa(R3)
+        mj = (np.nansum(R3, 1) * 2 > np.sum(~np.isnan(R3), 1)).astype(float)
+        qa["maj_a2a3_llm_gold_kappa"] = e27.cohen_kappa(mj[g_], gl[g_])
+        qa["llm_prevalence_by_block"] = pd.Series(ll).groupby(blk).mean().round(3).to_dict()
+        variants["llm"] = ll; variants["maj_a2a3_llm"] = mj
     _write("E27", "audit_quality.json", {kk: (float(v) if isinstance(v, (np.floating,)) else v) for kk, v in qa.items()})
     pool = inference_pool(); anc = anchors(); lv = data.banglaclick_levels().set_index("row_id").level.astype(int)
     sc = pd.read_parquet(paths.private_root() / "predictions" / "E19" / "blind_tfidf_scores.parquet")
@@ -308,15 +341,19 @@ def E27():
                 if b_ == "news_nonanchor":
                     pop = pop[~pop.normalized_title_sha256.isin(anchor_hash)]
                 pop = pop.drop_duplicates("row_id").assign(L=lambda x: lv.loc[x.row_id].to_numpy().astype(int))
-                smp = k[(k.block == b_)].dropna(subset=["y_major"]).rename(columns={"y_major": "y"})
-                r = e27.block_estimate(pop, smp, link); r.update(scorer=name, seed=int(sd), block=b_); rows.append(r)
+                for vname in [c for c in variants.columns if c != "audit_id"]:
+                    smp = k[(k.block == b_)].merge(variants[["audit_id", vname]], on="audit_id").dropna(subset=[vname])
+                    smp = smp.rename(columns={vname: "y"})
+                    r = e27.block_estimate(pop, smp, link); r.update(scorer=name, seed=int(sd), block=b_, labels=vname); rows.append(r)
     est = pd.DataFrame(rows)
     _write("E27", "audit_estimates_by_seed.csv", est)
-    summ = est.groupby(["scorer", "block"]).agg(auroc=("auroc", "mean"), auroc_se=("auroc_se", "mean"), nll=("nll", "mean"),
+    summ = est.groupby(["labels", "scorer", "block"]).agg(auroc=("auroc", "mean"), auroc_se=("auroc_se", "mean"), nll=("nll", "mean"),
                                                  nll_se=("nll_se", "mean"), prev_hat=("prev_hat", "mean"), n=("n", "first"), N=("N", "first")).reset_index()
     summ["auroc_lo"], summ["auroc_hi"] = summ.auroc - 1.96 * summ.auroc_se, summ.auroc + 1.96 * summ.auroc_se
     _write("E27", "audit_estimates_summary.csv", summ)
     _manifest("E27", t0, {"returned_sheets": [os.path.basename(f) for f in files], "estimator": "difference (Eq. 8), stratified by level",
+                          "label_variants": "majority = pre-specified primary; ds_soft/ds_hard/a2a3 = post-hoc sensitivity; llm/maj_a2a3_llm = disclosed LLM rater (E27_LLM_RATER_PROTOCOL.md)",
+                          "missing_ratings": int(np.isnan(R).sum()),
                           "working_link": "flexible SCL fitted on all news anchors per scorer seed",
                           "seed_aggregation": "mean of estimates and of design SEs over seeds"})
 

@@ -1,0 +1,171 @@
+{
+ "structure": {
+  "A1": {
+   "rows": 449,
+   "order_and_ids_unchanged": true,
+   "text_unchanged": true,
+   "missing_labels": 0,
+   "missing_by_block": {},
+   "missing_confidence": 0,
+   "label_category_inconsistent": 0,
+   "prevalence_overall": 0.821826280623608,
+   "prevalence_by_block": {
+    "facebook": 0.687,
+    "gold": 0.84,
+    "news_nonanchor": 0.85,
+    "twitter": 0.77,
+    "youtube": 0.97
+   },
+   "mean_confidence": 2.5011135857461024,
+   "category_counts": {
+    "Curiosity gap/Teasing": 125,
+    "Inflammatory": 90,
+    "none": 80,
+    "Ambiguous": 69,
+    "Exaggerate": 45,
+    "Questions": 28,
+    "Bait & Switch": 9,
+    "Formatting": 2,
+    "Graphic": 1
+   },
+   "gold_n": 50,
+   "gold_agreement": 0.46,
+   "gold_cohen_kappa": 0.11300919842312741,
+   "gold_sensitivity": 0.9411764705882353,
+   "gold_specificity": 0.21212121212121215
+  },
+  "A2": {
+   "rows": 449,
+   "order_and_ids_unchanged": true,
+   "text_unchanged": true,
+   "missing_labels": 0,
+   "missing_by_block": {},
+   "missing_confidence": 0,
+   "label_category_inconsistent": 0,
+   "prevalence_overall": 0.40089086859688194,
+   "prevalence_by_block": {
+    "facebook": 0.404,
+    "gold": 0.54,
+    "news_nonanchor": 0.21,
+    "twitter": 0.14,
+    "youtube": 0.78
+   },
+   "mean_confidence": 2.706013363028953,
+   "category_counts": {
+    "none": 269,
+    "Curiosity gap/Teasing": 68,
+    "Exaggerate": 34,
+    "Questions": 29,
+    "Ambiguous": 21,
+    "Inflammatory": 10,
+    "Formatting": 9,
+    "Bait & Switch": 5,
+    "Graphic": 4
+   },
+   "gold_n": 50,
+   "gold_agreement": 0.76,
+   "gold_cohen_kappa": 0.5319812792511701,
+   "gold_sensitivity": 0.9411764705882353,
+   "gold_specificity": 0.6666666666666667
+  },
+  "A3": {
+   "rows": 449,
+   "order_and_ids_unchanged": true,
+   "text_unchanged": true,
+   "missing_labels": 0,
+   "missing_by_block": {},
+   "missing_confidence": 0,
+   "label_category_inconsistent": 4,
+   "prevalence_overall": 0.46547884187082406,
+   "prevalence_by_block": {
+    "facebook": 0.465,
+    "gold": 0.56,
+    "news_nonanchor": 0.47,
+    "twitter": 0.27,
+    "youtube": 0.61
+   },
+   "mean_confidence": 2.071269487750557,
+   "category_counts": {
+    "none": 240,
+    "Curiosity gap/Teasing": 76,
+    "Ambiguous": 28,
+    "Questions": 23,
+    "Bait & Switch": 21,
+    "Exaggerate": 20,
+    "Graphic": 15,
+    "Inflammatory": 14,
+    "Formatting": 12
+   },
+   "gold_n": 50,
+   "gold_agreement": 0.62,
+   "gold_cohen_kappa": 0.26810477657935283,
+   "gold_sensitivity": 0.7647058823529411,
+   "gold_specificity": 0.5454545454545454
+  }
+ },
+ "agreement": {
+  "items": 449,
+  "fully_rated": 449,
+  "majority_undefined": 0,
+  "fleiss_kappa": 0.20953183025655026,
+  "fleiss_kappa_ci95": [
+   0.15088363914540484,
+   0.26830383375670497
+  ],
+  "krippendorff_alpha": 0.21011866631426634,
+  "krippendorff_alpha_ci95": [
+   0.15151401506289175,
+   0.26884703803750937
+  ],
+  "fleiss_kappa_by_block": {
+   "facebook": 0.37962037962037937,
+   "gold": 0.29974713090838373,
+   "news_nonanchor": 0.012938508736827972,
+   "twitter": -0.019742968895511265,
+   "youtube": 0.10619703389830454
+  },
+  "pairwise": {
+   "A1-A2": {
+    "n": 449,
+    "agreement": 0.5567928730512249,
+    "cohen_kappa": 0.21388163046251576
+   },
+   "A1-A3": {
+    "n": 449,
+    "agreement": 0.5857461024498887,
+    "cohen_kappa": 0.20674392097264438
+   },
+   "A2-A3": {
+    "n": 449,
+    "agreement": 0.6904231625835189,
+    "cohen_kappa": 0.3722553585258646
+   }
+  },
+  "unanimous_share": 0.41648106904231624,
+  "majority_prevalence_by_block": {
+   "facebook": 0.525,
+   "gold": 0.7,
+   "news_nonanchor": 0.47,
+   "twitter": 0.29,
+   "youtube": 0.85
+  },
+  "gold_n": 50,
+  "gold_majority_agreement": 0.6,
+  "gold_majority_cohen_kappa": 0.29078014184397155,
+  "gold_majority_cohen_kappa_ci95": [
+   0.11232344273955912,
+   0.4881889763779527
+  ],
+  "gold_confusion": {
+   "bb0_major0": 14,
+   "bb0_major1": 19,
+   "bb1_major0": 1,
+   "bb1_major1": 16
+  },
+  "reference_banglabait_fleiss_kappa": 0.62,
+  "bootstrap": "2000 draws, items resampled within block, seed 20261201; gold kappa resamples the 50 gold items",
+  "gold_kappa_where_A1_A2_agree": 0.3664921465968586,
+  "gold_kappa_where_A1_A3_agree": 0.2087912087912088,
+  "gold_kappa_where_A2_A3_agree": 0.5925925925925926
+ }
+}

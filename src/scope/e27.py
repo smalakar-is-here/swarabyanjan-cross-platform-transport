@@ -62,3 +62,38 @@ def block_estimate(pop: pd.DataFrame, sample: pd.DataFrame, link) -> dict:
     return {"N": len(pop), "n": int(s.sum()), "auroc": au, "auroc_se": se, "auroc_lo": au - 1.96 * se, "auroc_hi": au + 1.96 * se,
             "nll": nl, "nll_se": sen, "auroc_model_only": out["model_only"][0], "auroc_sample_only": out["sample_only"][0],
             "prev_hat": float((h.sum() + np.sum((y_[s] - h[s]) / pi[s])) / len(pop))}
+
+
+def dawid_skene(R: np.ndarray, group: np.ndarray, gold: np.ndarray | None = None, iters: int = 500, tol: float = 1e-8,
+                a: float = 1.0) -> dict:
+    """Binary Dawid-Skene latent-class model with annotator-specific sensitivity/specificity and a group-specific
+    prevalence (group = audit block). R: items x raters (NaN missing). gold: per-item known label or NaN; known items
+    have their latent class fixed (semi-supervised anchoring). a: Beta(a, a) smoothing on all rates.
+    Returns posterior P(Y*=1 | ratings), per-rater sens/spec, per-group prevalence and the log-likelihood."""
+    R = np.asarray(R, float); n, k = R.shape; obs = ~np.isnan(R); X = np.nan_to_num(R)
+    gold = np.full(n, np.nan) if gold is None else np.asarray(gold, float); known = ~np.isnan(gold)
+    groups = np.unique(group); gi = np.searchsorted(groups, group)
+    q = np.where(known, gold, np.nanmean(np.where(obs, R, np.nan), axis=1))  # init: mean rating
+    q = np.where(np.isnan(q), 0.5, q); ll_old = -np.inf
+    for _ in range(iters):
+        se = (np.sum(q[:, None] * X * obs, 0) + a) / (np.sum(q[:, None] * obs, 0) + 2 * a)
+        sp = (np.sum((1 - q)[:, None] * (1 - X) * obs, 0) + a) / (np.sum((1 - q)[:, None] * obs, 0) + 2 * a)
+        pr = np.array([(q[gi == g].sum() + a) / ((gi == g).sum() + 2 * a) for g in range(len(groups))])
+        l1 = np.log(pr[gi]) + np.sum(obs * (X * np.log(se) + (1 - X) * np.log(1 - se)), 1)
+        l0 = np.log(1 - pr[gi]) + np.sum(obs * ((1 - X) * np.log(sp) + X * np.log(1 - sp)), 1)
+        mx = np.maximum(l1, l0); ll = float(np.sum(mx + np.log(np.exp(l1 - mx) + np.exp(l0 - mx))))
+        q = np.where(known, gold, 1 / (1 + np.exp(l0 - l1)))
+        if abs(ll - ll_old) < tol:
+            break
+        ll_old = ll
+    return {"posterior": q, "sens": se, "spec": sp, "prev": dict(zip(groups.tolist(), pr.tolist())), "loglik": ll}
+
+
+def ds_gold_crossfit(R, group, gold_lab, folds: int = 5, seed: int = 0) -> np.ndarray:
+    """Out-of-fold DS posterior on gold items: each gold fold is scored by a model anchored on the other folds only."""
+    idx = np.flatnonzero(~np.isnan(gold_lab)); rng = np.random.default_rng(seed); perm = rng.permutation(idx)
+    out = np.full(len(gold_lab), np.nan)
+    for f in range(folds):
+        test = perm[f::folds]; g = gold_lab.copy(); g[test] = np.nan
+        out[test] = dawid_skene(R, group, g)["posterior"][test]
+    return out
