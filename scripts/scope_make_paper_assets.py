@@ -1273,6 +1273,34 @@ if (R / "E27/audit_vs_identification.csv").exists():
     W += nm("AudDsPrevTw", f"{aq['ds_prev_by_block']['twitter']:.2f}")
     av = pd.read_csv(R / "E27/audit_vs_identification.csv")
     HUMAN = ["majority", "ds_soft", "ds_hard", "a2a3"]; ALLV = HUMAN + ["llm", "maj_a2a3_llm"]
+    BLN = {"facebook": "Facebook", "youtube": "YouTube", "news_nonanchor": "non-anchor news"}
+    pq = aq.get("llm_panel")
+    if pq:  # external LLM panel, pre-specified (E27_LLM_PANEL_PROTOCOL.md)
+        ALLV = ALLV + ["llm_panel", "maj_a2a3_panel"]
+        ks_ = [pq[r_]["gold_kappa"] for r_ in ("gpt", "gemini", "glm")]
+        W += nm("AudPanelRaterKappaMin", f"{min(ks_):.2f}") + nm("AudPanelRaterKappaMax", f"{max(ks_):.2f}")
+        W += nm("AudPanelFleiss", f"{pq['fleiss_kappa_panel']:.2f}") + nm("AudPanelFleissTw", f"{pq['fleiss_kappa_panel_by_block']['twitter']:.2f}")
+        W += nm("AudPanelGoldKappa", f"{pq['panel_gold_kappa']:.2f}") + nm("AudPanelGoldKappaLo", f"{pq['panel_gold_kappa_ci95'][0]:.2f}") + nm("AudPanelGoldKappaHi", f"{pq['panel_gold_kappa_ci95'][1]:.2f}")
+        W += nm("AudPanelVsMajKappa", f"{pq['panel_vs_human_majority_kappa']:.2f}")
+        hk_ = [pq[r_][f"vs_r{i}_kappa"] for r_ in ("gpt", "gemini", "glm") for i in (1, 2, 3)]
+        W += nm("AudPanelVsHumanMin", f"{min(hk_):.2f}") + nm("AudPanelVsHumanMax", f"{max(hk_):.2f}")
+        for i_, w_ in ((1, "One"), (2, "Two"), (3, "Three")):
+            v_ = [pq[r_][f"vs_r{i_}_kappa"] for r_ in ("gpt", "gemini", "glm")]
+            W += nm(f"AudPanelVs{w_}Min", f"{min(v_):.2f}") + nm(f"AudPanelVs{w_}Max", f"{max(v_):.2f}")
+        ck_ = [pq[r_]["vs_claude_kappa"] for r_ in ("gpt", "gemini", "glm")]
+        W += nm("AudPanelVsClaudeMin", f"{min(ck_):.2f}") + nm("AudPanelVsClaudeMax", f"{max(ck_):.2f}")
+        W += nm("AudPanelPrevTw", f"{pq['panel_prevalence_by_block']['twitter']:.2f}") + nm("AudPanelPrevNews", f"{pq['panel_prevalence_by_block']['news_nonanchor']:.2f}")
+        for b_, k_ in (("news_nonanchor", "News"), ("youtube", "Yt"), ("facebook", "Fb")):
+            d_ = av[(av.block == b_) & (av.labels == "llm_panel")]
+            W += nm(f"Aud{k_}PanelDiffMin", f"{d_.minus_src_auroc.min():+.2f}") + nm(f"Aud{k_}PanelDiffMax", f"{d_.minus_src_auroc.max():+.2f}")
+        # robust per protocol: significant (source outside the 95% interval) under BOTH the human majority and the panel
+        sg_ = av[av.labels.isin(["majority", "llm_panel"]) & av.block.isin(["facebook", "youtube", "news_nonanchor"])].copy()
+        sg_["sig_loss"] = ~sg_.src_auroc_inside_ci & (sg_.minus_src_auroc < 0); sg_["sig_gain"] = ~sg_.src_auroc_inside_ci & (sg_.minus_src_auroc > 0)
+        both_ = sg_.groupby(["block", "scorer"]).sig_loss.all()
+        W += nm("AudRobustLossN", str(int(both_.sum()))) + nm("AudRobustLossWhere", "; ".join(f"{BLN[b]} {MNAME[s]}" for b, s in both_[both_].index))
+        mj_, pn_ = sg_[sg_.labels == "majority"], sg_[sg_.labels == "llm_panel"]
+        W += nm("AudMajSigLossN", str(int(mj_.sig_loss.sum()))) + nm("AudPanelSigLossN", str(int(pn_.sig_loss.sum()))) + nm("AudPanelSigGainN", str(int(pn_.sig_gain.sum())))
+        W += nm("AudNewsMajSigLossN", str(int(mj_[mj_.block == "news_nonanchor"].sig_loss.sum()))) + nm("AudNewsPanelSigGainN", str(int(pn_[pn_.block == "news_nonanchor"].sig_gain.sum())))
     W += nm("AudVariants", str(len(HUMAN))) + nm("AudVariantsAll", str(len(ALLV)))
     ok3 = av[av.block.isin(["facebook", "youtube", "news_nonanchor"]) & av.labels.isin(ALLV)]
     W += nm("AudThreeAboveN", str(int(ok3.ci_above_chance.sum()))) + nm("AudThreeInSetN", str(int(ok3.point_in_ALM_set.sum()))) + nm("AudThreeN", str(len(ok3)))
@@ -1285,6 +1313,7 @@ if (R / "E27/audit_vs_identification.csv").exists():
     for v_, k_ in (("majority", "Maj"), ("ds_hard", "Ds"), ("maj_a2a3_llm", "MajLlm")):
         d_ = nw[nw.labels == v_].minus_src_auroc
         W += nm(f"AudNews{k_}DiffMin", f"{d_.min():+.3f}") + nm(f"AudNews{k_}DiffMax", f"{d_.max():+.3f}")
+    BLN = {"facebook": "Facebook", "youtube": "YouTube", "news_nonanchor": "non-anchor news"}
     tw = av[(av.block == "twitter") & av.labels.isin(HUMAN)]
     W += nm("AudTwBelowN", str(int((tw.auroc < tw.auroc_ALM_lo).sum()))) + nm("AudTwN", str(len(tw))) + nm("AudTwOverlapN", str(int(tw.ci_overlaps_ALM_cs.sum())))
     W += nm("AudTwMajMin", f3(tw[tw.labels == "majority"].auroc.min())) + nm("AudTwMajMax", f3(tw[tw.labels == "majority"].auroc.max()))
@@ -1297,9 +1326,9 @@ if (R / "E27/audit_vs_identification.csv").exists():
             g_ = av[(av.block == b_) & (av.scorer == m_)].set_index("labels")
             rng_ = g_.loc[HUMAN, "auroc"]
             rows.append([bn_ if m_ == "tfidf_lr" else "", MNAME[m_], ci_(g_.loc["majority"]), ci_(g_.loc["ds_hard"]), f"{rng_.min():.2f}--{rng_.max():.2f}",
-                         ci_(g_.loc["maj_a2a3_llm"]), f"[{g_.auroc_ALM_lo.iloc[0]:.2f}, {g_.auroc_ALM_hi.iloc[0]:.2f}]", f3(g_.src_auroc.iloc[0])])
-    tex_table(pd.DataFrame(rows, columns=["Block", "Scorer", "Majority (primary)", "Dawid--Skene", "Human range", "A2+A3+LLM", "AL+M set", "Source"]), "tab_audit",
-              r"Source-construct AUROC of the anchor-blind source models on " + str(aq["items"]) + r" target items labelled under the source (BanglaBait) guideline by three annotators: difference estimator, Eq.~\eqref{eq:diff}, with level-stratified sampling of 100 items per block and design-based 95\% intervals; mean over scorer seeds (TF-IDF three, transformers five). \emph{Majority}: majority of the three annotators (pre-specified primary label). \emph{Dawid--Skene}: annotator-error model thresholded at 0.5 (post hoc). \emph{Human range}: range of the point estimate over the four human label constructions (majority, Dawid--Skene soft and hard, mean of the two annotators with gold $\kappa>0.2$). \emph{A2+A3+LLM}: majority of two annotators and a disclosed LLM rater (sensitivity only). AL+M set: identified set of Table~\ref{tab:identscorers} for the whole cell (for news: all BanglaClick news). Source: held-out source AUROC.",
+                         ci_(g_.loc["llm_panel" if pq else "maj_a2a3_llm"]), f"[{g_.auroc_ALM_lo.iloc[0]:.2f}, {g_.auroc_ALM_hi.iloc[0]:.2f}]", f3(g_.src_auroc.iloc[0])])
+    tex_table(pd.DataFrame(rows, columns=["Block", "Scorer", "Majority (primary)", "Dawid--Skene", "Human range", "LLM panel" if pq else "A2+A3+LLM", "AL+M set", "Source"]), "tab_audit",
+              r"Source-construct AUROC of the anchor-blind source models on " + str(aq["items"]) + r" target items labelled under the source (BanglaBait) guideline by three annotators: difference estimator, Eq.~\eqref{eq:diff}, with level-stratified sampling of 100 items per block and design-based 95\% intervals; mean over scorer seeds (TF-IDF three, transformers five). \emph{Majority}: majority of the three annotators (pre-specified primary label). \emph{Dawid--Skene}: annotator-error model thresholded at 0.5 (post hoc). \emph{Human range}: range of the point estimate over the four human label constructions (majority, Dawid--Skene soft and hard, mean of the two annotators with gold $\kappa>0.2$). \emph{LLM panel}: majority of three external LLM raters, pre-specified sensitivity analysis (not annotators). AL+M set: identified set of Table~\ref{tab:identscorers} for the whole cell (for news: all BanglaClick news). Source: held-out source AUROC.",
               "tab:audit", "llrrrrrr", wide=True)
     with open(PAPER / "numbers.tex", "a", encoding="utf-8") as fh:
         fh.write(W)

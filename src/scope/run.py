@@ -323,6 +323,39 @@ def E27():
         qa["maj_a2a3_llm_gold_kappa"] = e27.cohen_kappa(mj[g_], gl[g_])
         qa["llm_prevalence_by_block"] = pd.Series(ll).groupby(blk).mean().round(3).to_dict()
         variants["llm"] = ll; variants["maj_a2a3_llm"] = mj
+    # external LLM panel (docs/scope/E27_LLM_PANEL_PROTOCOL.md, fixed before labelling): sensitivity only
+    panel = {a: ann / "returned" / f"llm_rater_{a}.csv" for a in ("gpt", "gemini", "glm")}
+    if all(f.exists() for f in panel.values()):
+        P = np.column_stack([m[["audit_id"]].merge(pd.read_csv(f)[["audit_id", "label_0_1"]], on="audit_id", how="left")
+                             .label_0_1.to_numpy(float) for f in panel.values()])
+        assert not np.isnan(P).any(), "panel labels incomplete"
+        pm = (P.sum(1) >= 2).astype(float)  # three raters: no ties
+        rng_ = np.random.default_rng(20261203); gidx = np.flatnonzero(g_)
+        def _kci(a_, b_=None):
+            bb = gl if b_ is None else b_
+            ks = [e27.cohen_kappa(a_[ix], bb[ix]) for ix in (rng_.choice(gidx, len(gidx)) for _ in range(2000))]
+            return [float(np.nanpercentile(ks, 2.5)), float(np.nanpercentile(ks, 97.5))]
+        pq = {"raters": {a: str(f.name) for a, f in panel.items()}}
+        cl = variants["llm"].to_numpy(float) if "llm" in variants else None
+        for j, a in enumerate(panel):
+            x = P[:, j]
+            pq[a] = {"gold_kappa": e27.cohen_kappa(x[g_], gl[g_]), "gold_kappa_ci95": _kci(x),
+                     "gold_agreement": float(np.mean(x[g_] == gl[g_])),
+                     "gold_sensitivity": float(np.mean(x[g_ & (gl == 1)])), "gold_specificity": float(1 - np.mean(x[g_ & (gl == 0)])),
+                     "prevalence": float(x.mean()), "prevalence_by_block": pd.Series(x).groupby(blk).mean().round(3).to_dict(),
+                     **{f"vs_r{ai+1}_kappa": e27.cohen_kappa(x[~np.isnan(R[:, ai])], R[~np.isnan(R[:, ai]), ai]) for ai in range(R.shape[1])}}
+            if cl is not None:
+                pq[a]["vs_claude_kappa"] = e27.cohen_kappa(x, cl)
+            variants[f"llm_{a}"] = x
+        pq["fleiss_kappa_panel"] = e27.fleiss_kappa(P)
+        pq["fleiss_kappa_panel_by_block"] = {b_: e27.fleiss_kappa(P[blk == b_]) for b_ in np.unique(blk)}
+        pq["panel_gold_kappa"] = e27.cohen_kappa(pm[g_], gl[g_]); pq["panel_gold_kappa_ci95"] = _kci(pm)
+        pq["panel_prevalence_by_block"] = pd.Series(pm).groupby(blk).mean().round(3).to_dict()
+        pq["panel_vs_human_majority_kappa"] = e27.cohen_kappa(pm[~m.y_major.isna()], m.y_major[~m.y_major.isna()].to_numpy(float))
+        R3p = np.column_stack([R[:, 1], R[:, 2], pm]); mjp = (np.nansum(R3p, 1) * 2 > np.sum(~np.isnan(R3p), 1)).astype(float)
+        pq["maj_a2a3_panel_gold_kappa"] = e27.cohen_kappa(mjp[g_], gl[g_]); pq["maj_a2a3_panel_gold_kappa_ci95"] = _kci(mjp)
+        qa["llm_panel"] = pq
+        variants["llm_panel"] = pm; variants["maj_a2a3_panel"] = mjp
     _write("E27", "audit_quality.json", {kk: (float(v) if isinstance(v, (np.floating,)) else v) for kk, v in qa.items()})
     pool = inference_pool(); anc = anchors(); lv = data.banglaclick_levels().set_index("row_id").level.astype(int)
     sc = pd.read_parquet(paths.private_root() / "predictions" / "E19" / "blind_tfidf_scores.parquet")
@@ -352,7 +385,7 @@ def E27():
     summ["auroc_lo"], summ["auroc_hi"] = summ.auroc - 1.96 * summ.auroc_se, summ.auroc + 1.96 * summ.auroc_se
     _write("E27", "audit_estimates_summary.csv", summ)
     _manifest("E27", t0, {"returned_sheets": [os.path.basename(f) for f in files], "estimator": "difference (Eq. 8), stratified by level",
-                          "label_variants": "majority = pre-specified primary; ds_soft/ds_hard/a2a3 = post-hoc sensitivity; llm/maj_a2a3_llm = disclosed LLM rater (E27_LLM_RATER_PROTOCOL.md)",
+                          "label_variants": "majority = pre-specified primary; ds_soft/ds_hard/a2a3 = post-hoc sensitivity; llm/maj_a2a3_llm = disclosed LLM rater (E27_LLM_RATER_PROTOCOL.md); llm_panel/maj_a2a3_panel/llm_<rater> = external LLM panel, pre-specified (E27_LLM_PANEL_PROTOCOL.md)",
                           "missing_ratings": int(np.isnan(R).sum()),
                           "working_link": "flexible SCL fitted on all news anchors per scorer seed",
                           "seed_aggregation": "mean of estimates and of design SEs over seeds"})

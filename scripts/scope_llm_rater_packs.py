@@ -175,7 +175,9 @@ def intake(a):
         if changed:
             prob.append(f"{changed} rows with altered text")
     d = d[need].apply(lambda s: s.astype(str).str.strip())
-    d["category"] = d.category.replace({"": "none", "None": "none", "nan": "none"}).where(d.label_0_1 != "0", d.category)
+    for c in ["label_0_1", "confidence_1_3"]:  # spreadsheet-style floats ("1.0") are whole numbers; "0.5" stays invalid
+        d[c] = d[c].str.replace(r"^(\d)\.0+$", r"\1", regex=True)
+    d["category"] = d.category.replace({"": "none", "None": "none", "nan": "none"}).where(d.label_0_1 == "0", d.category)
     dup = d[d.audit_id.duplicated(keep=False)]
     if len(dup):
         prob.append(f"{dup.audit_id.nunique()} duplicated ids: {sorted(dup.audit_id.unique())[:10]}")

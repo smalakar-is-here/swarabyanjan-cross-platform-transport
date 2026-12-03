@@ -59,5 +59,104 @@
   "news_nonanchor": 0.15,
   "twitter": 0.04,
   "youtube": 0.79
+ },
+ "llm_panel": {
+  "raters": {
+   "gpt": "llm_rater_gpt.csv",
+   "gemini": "llm_rater_gemini.csv",
+   "glm": "llm_rater_glm.csv"
+  },
+  "gpt": {
+   "gold_kappa": 0.5027124773960219,
+   "gold_kappa_ci95": [
+    0.21676074376245102,
+    0.7457799016742874
+   ],
+   "gold_agreement": 0.78,
+   "gold_sensitivity": 0.6470588235294118,
+   "gold_specificity": 0.8484848484848485,
+   "prevalence": 0.36302895322939865,
+   "prevalence_by_block": {
+    "facebook": 0.293,
+    "gold": 0.32,
+    "news_nonanchor": 0.16,
+    "twitter": 0.3,
+    "youtube": 0.72
+   },
+   "vs_r1_kappa": 0.20480037782313157,
+   "vs_r2_kappa": 0.6373220598571234,
+   "vs_r3_kappa": 0.3008069245859202,
+   "vs_claude_kappa": 0.7087504594693941
+  },
+  "gemini": {
+   "gold_kappa": 0.494097807757167,
+   "gold_kappa_ci95": [
+    0.23206648192607499,
+    0.7264478400914348
+   ],
+   "gold_agreement": 0.76,
+   "gold_sensitivity": 0.7647058823529411,
+   "gold_specificity": 0.7575757575757576,
+   "prevalence": 0.35634743875278396,
+   "prevalence_by_block": {
+    "facebook": 0.374,
+    "gold": 0.42,
+    "news_nonanchor": 0.15,
+    "twitter": 0.05,
+    "youtube": 0.82
+   },
+   "vs_r1_kappa": 0.1842583367520366,
+   "vs_r2_kappa": 0.8110666947191248,
+   "vs_r3_kappa": 0.4228499711541382,
+   "vs_claude_kappa": 0.8976143680844365
+  },
+  "glm": {
+   "gold_kappa": 0.5810055865921787,
+   "gold_kappa_ci95": [
+    0.30997876857749473,
+    0.7939206068983891
+   ],
+   "gold_agreement": 0.82,
+   "gold_sensitivity": 0.6470588235294118,
+   "gold_specificity": 0.9090909090909091,
+   "prevalence": 0.2873051224944321,
+   "prevalence_by_block": {
+    "facebook": 0.313,
+    "gold": 0.28,
+    "news_nonanchor": 0.1,
+    "twitter": 0.04,
+    "youtube": 0.7
+   },
+   "vs_r1_kappa": 0.15375389408099688,
+   "vs_r2_kappa": 0.7129933586851713,
+   "vs_r3_kappa": 0.4034137367130009,
+   "vs_claude_kappa": 0.8161259498566683
+  },
+  "fleiss_kappa_panel": 0.7469422059623277,
+  "fleiss_kappa_panel_by_block": {
+   "facebook": 0.7856701030927837,
+   "gold": 0.732620320855615,
+   "news_nonanchor": 0.6892362746021278,
+   "twitter": 0.20424403183023837,
+   "youtube": 0.7356672932330827
+  },
+  "panel_gold_kappa": 0.5166959578207383,
+  "panel_gold_kappa_ci95": [
+   0.24385633270321377,
+   0.7541284465006818
+  ],
+  "panel_prevalence_by_block": {
+   "facebook": 0.313,
+   "gold": 0.36,
+   "news_nonanchor": 0.12,
+   "twitter": 0.06,
+   "youtube": 0.75
+  },
+  "panel_vs_human_majority_kappa": 0.5281721087525555,
+  "maj_a2a3_panel_gold_kappa": 0.5424292845257904,
+  "maj_a2a3_panel_gold_kappa_ci95": [
+   0.2869556913674563,
+   0.7568881685575365
+  ]
  }
 }
