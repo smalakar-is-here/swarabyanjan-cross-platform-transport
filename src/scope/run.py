@@ -268,13 +268,14 @@ def E4(exp="E4", aligned="level"):
                          "bootstrap_note": "publisher/channel clusters resampled within each target cell; seed-averaged; source risk held fixed"})
 
 
-def E27():
-    """Source-guideline human audit (docs/scope/ANNOTATION_PROTOCOL.md). Runs only when all returned sheets exist."""
-    from . import e27, e19, linking
-    import glob, os
-    t0 = time.time(); ann = paths.private_root() / "annotation"
+def _e27_core(files=None):
+    """Annotator agreement and all label constructions of the audit. files: the three returned sheets (default:
+    the final sheets in annotation/returned/). Returns a dict with m, R, k, key, blk, gl, g_, variants, qa, files."""
+    from . import e27
+    import glob
+    ann = paths.private_root() / "annotation"
     key = pd.read_csv(ann / "AUDIT_KEY_PRIVATE.csv")
-    files = sorted(glob.glob(str(ann / "returned" / "sheet_annotator_*.csv")))
+    files = files or sorted(glob.glob(str(ann / "returned" / "sheet_annotator_*.csv")))
     if len(files) < 3:
         raise SystemExit(f"E27: {len(files)} of 3 returned sheets present in {ann / 'returned'}; nothing to analyse yet.")
     sheets = [pd.read_csv(f, encoding="utf-8-sig") for f in files]
@@ -356,28 +357,47 @@ def E27():
         pq["maj_a2a3_panel_gold_kappa"] = e27.cohen_kappa(mjp[g_], gl[g_]); pq["maj_a2a3_panel_gold_kappa_ci95"] = _kci(mjp)
         qa["llm_panel"] = pq
         variants["llm_panel"] = pm; variants["maj_a2a3_panel"] = mjp
-    _write("E27", "audit_quality.json", {kk: (float(v) if isinstance(v, (np.floating,)) else v) for kk, v in qa.items()})
+    return {"m": m, "R": R, "k": k, "key": key, "blk": blk, "gl": gl, "g_": g_, "variants": variants, "qa": qa, "files": files}
+
+
+def _e27_populations():
+    """Per anchor-blind scorer seed: the scorer frame, the flexible SCL working link fitted on all news anchors, and
+    the population of each audit block (row_id, p, L)."""
+    from . import e19, linking
     pool = inference_pool(); anc = anchors(); lv = data.banglaclick_levels().set_index("row_id").level.astype(int)
     sc = pd.read_parquet(paths.private_root() / "predictions" / "E19" / "blind_tfidf_scores.parquet")
     scorers = {"tfidf_lr": sc[["row_id", "env", "seed", "p"]]}
     scorers.update({kk: v for kk, v in _xcell_scorers().items() if "|" not in kk})
     anchor_hash = set(anc.normalized_title_sha256)
-    rows = []
     for name, s in scorers.items():
         for sd in sorted(s.seed.unique()):
             ss = s[s.seed == sd]
             d = e19.anchor_items(ss, pool, anc, lv)
             link = linking.fit(d.L, d.z, d.ya, 1.0, flex=True)
+            pops = {}
             for b_, env in (("facebook", "banglaclick:facebook"), ("twitter", "banglaclick:twitter"),
                             ("youtube", "banglaclick:youtube"), ("news_nonanchor", "banglaclick:news")):
                 pop = ss[ss.env == env].merge(pool[["row_id", "normalized_title_sha256"]], on="row_id")
                 if b_ == "news_nonanchor":
                     pop = pop[~pop.normalized_title_sha256.isin(anchor_hash)]
-                pop = pop.drop_duplicates("row_id").assign(L=lambda x: lv.loc[x.row_id].to_numpy().astype(int))
-                for vname in [c for c in variants.columns if c != "audit_id"]:
-                    smp = k[(k.block == b_)].merge(variants[["audit_id", vname]], on="audit_id").dropna(subset=[vname])
-                    smp = smp.rename(columns={vname: "y"})
-                    r = e27.block_estimate(pop, smp, link); r.update(scorer=name, seed=int(sd), block=b_, labels=vname); rows.append(r)
+                pops[b_] = pop.drop_duplicates("row_id").assign(L=lambda x: lv.loc[x.row_id].to_numpy().astype(int))
+            yield name, int(sd), ss, link, pops
+
+
+def E27():
+    """Source-guideline human audit (docs/scope/ANNOTATION_PROTOCOL.md). Runs only when all returned sheets exist."""
+    from . import e27
+    import os
+    t0 = time.time()
+    c = _e27_core(); m, R, k, variants, qa, files = c["m"], c["R"], c["k"], c["variants"], c["qa"], c["files"]
+    _write("E27", "audit_quality.json", {kk: (float(v) if isinstance(v, (np.floating,)) else v) for kk, v in qa.items()})
+    rows = []
+    for name, sd, ss, link, pops in _e27_populations():
+        for b_, pop in pops.items():
+            for vname in [cc for cc in variants.columns if cc != "audit_id"]:
+                smp = k[(k.block == b_)].merge(variants[["audit_id", vname]], on="audit_id").dropna(subset=[vname])
+                smp = smp.rename(columns={vname: "y"})
+                r = e27.block_estimate(pop, smp, link); r.update(scorer=name, seed=sd, block=b_, labels=vname); rows.append(r)
     est = pd.DataFrame(rows)
     _write("E27", "audit_estimates_by_seed.csv", est)
     summ = est.groupby(["labels", "scorer", "block"]).agg(auroc=("auroc", "mean"), auroc_se=("auroc_se", "mean"), nll=("nll", "mean"),
@@ -389,6 +409,263 @@ def E27():
                           "missing_ratings": int(np.isnan(R).sum()),
                           "working_link": "flexible SCL fitted on all news anchors per scorer seed",
                           "seed_aggregation": "mean of estimates and of design SEs over seeds"})
+
+
+def E33(B=4000):
+    """Audit diagnostics (review round 4): (a) per-level audit label rates vs the news level link, a direct test of
+    level-link transport per block; (b) stratified design-bootstrap percentile intervals for audit AUROC with realised
+    class counts; (c) a same-rater reference AUROC on the hidden gold anchors and target-minus-reference contrasts;
+    Holm within each label construction over the 12 scorer x block pairs; (d) A1/A3 first-return (v1) sensitivity.
+    The in-session LLM rater's constructions (llm, maj_a2a3_llm) are computed but flagged in_main = False."""
+    from . import e33, linking, construct
+    t0 = time.time(); rng = np.random.default_rng(C["bootstrap_seed"] + 33)
+    c = _e27_core(); k, V = c["k"], c["variants"]
+    BIN = [v for v in V.columns if v != "audit_id" and set(np.unique(V[v].dropna())) <= {0.0, 1.0}]
+    MAIN = ["majority", "ds_hard", "llm_panel", "maj_a2a3_panel"]
+    BLOCKS = ["facebook", "youtube", "news_nonanchor", "twitter"]
+    g = construct.linking_function(anchors())
+    # (a) level rates. The gold block (news anchors, where g was estimated from the BanglaBait labels) separates a
+    # rater effect (new raters vs BanglaBait on the same items) from a transport failure in the target blocks.
+    rows = []
+    for b_ in BLOCKS + ["gold"]:
+        smp = k[k.block == b_][["audit_id", "level"]].merge(V, on="audit_id")
+        for v in BIN:
+            ok = smp[v].notna().to_numpy(); t = e33.level_rate_test(smp[v].to_numpy(float)[ok], smp.level.to_numpy()[ok], g)
+            for l, d in t["levels"].items():
+                rows.append({"block": b_, "labels": v, "in_main": v in MAIN, "level": int(l), **d, "G": t["G"], "df": t["df"], "p_block": t["p"]})
+    lr = pd.DataFrame(rows)
+    pb = lr.drop_duplicates(["block", "labels"])[["block", "labels", "p_block"]].copy()
+    tgt = pb.block != "gold"
+    pb.loc[tgt, "p_block_holm"] = pb[tgt].groupby("labels").p_block.transform(lambda s: e33.holm(s.to_numpy()))
+    pb.loc[~tgt, "p_block_holm"] = pb.loc[~tgt, "p_block"]
+    lr = lr.merge(pb[["block", "labels", "p_block_holm"]], on=["block", "labels"])
+    _write("E33", "audit_level_rates.csv", lr)
+    # (b), (c) bootstrap
+    ki = k.drop_duplicates("audit_id"); gold = ki[ki.block == "gold"][["audit_id", "row_id", "bb_label"]].merge(V, on="audit_id")
+    Wg = rng.multinomial(len(gold), np.full(len(gold), 1 / len(gold)), size=B).astype(float)
+    smps = {b_: k[k.block == b_].reset_index(drop=True) for b_ in BLOCKS}
+    Wb = {b_: e33.stratum_counts(s.stratum.to_numpy(), B, rng) for b_, s in smps.items()}
+    acc = {}
+    for name, sd, ss, link, pops in _e27_populations():
+        pg = ss[ss.env == "banglaclick:news"].drop_duplicates("row_id").set_index("row_id").p
+        for v in BIN + ["bb_key"]:
+            yv = gold.bb_label.to_numpy(float) if v == "bb_key" else gold[v].to_numpy(float)
+            ok = ~np.isnan(yv); W_ = Wg[:, ok]
+            est, bt = e33.weighted_auroc_boot(yv[ok], pg.loc[gold.row_id].to_numpy()[ok], W_)
+            acc.setdefault(("gold", name, v), []).append((est, bt))
+        for b_, pop in pops.items():
+            pop = pop.reset_index(drop=True); L = pop.L.to_numpy(int); z = linking.logit(pop.p.to_numpy())
+            h = linking.predict(link, L, z); pos = pd.Series(np.arange(len(pop)), index=pop.row_id)
+            s = smps[b_]
+            for v in BIN:
+                yv = s[["audit_id"]].merge(V[["audit_id", v]], on="audit_id", how="left")[v].to_numpy(float)
+                ok = ~np.isnan(yv)
+                est, bt = e33.diff_auroc_boot(pop.p.to_numpy(), h, pos.loc[s.row_id].to_numpy()[ok], yv[ok],
+                                              1 / s.pi.to_numpy()[ok], Wb[b_][:, ok])
+                acc.setdefault((b_, name, v), []).append((est, bt))
+    agg = {kk: (float(np.mean([e for e, _ in vv])), np.nanmean(np.vstack([b for _, b in vv]), 0)) for kk, vv in acc.items()}
+    # AUROC lies in [0, 1]; the linear difference estimator can leave it when a block has few positives. Replicates
+    # are truncated to [0, 1] (intersecting the interval with the parameter space keeps its coverage) and the
+    # cells whose untruncated 95% range left [0, 1] are flagged as unstable.
+    raw_out = {kk: bool(np.nanpercentile(b, 2.5) < 0 or np.nanpercentile(b, 97.5) > 1) for kk, (_, b) in agg.items()}
+    agg = {kk: (float(np.clip(e, 0, 1)), np.clip(b, 0, 1)) for kk, (e, b) in agg.items()}
+    src = pd.read_csv(OUT / "E20" / "identified_sets_summary.csv").drop_duplicates("scorer").set_index("scorer").src_auroc
+    out = []
+    for b_ in BLOCKS:
+        s = smps[b_]
+        for v in BIN:
+            yv = s[["audit_id"]].merge(V[["audit_id", v]], on="audit_id", how="left")[v]
+            for name in src.index:
+                if (b_, name, v) not in agg:
+                    continue
+                est, bt = agg[(b_, name, v)]; ge, gb = agg[("gold", name, v)]; bbe, _ = agg[("gold", name, "bb_key")]
+                n1, n0 = int((yv == 1).sum()), int((yv == 0).sum())
+                se_src = 0.009  # Hanley-McNeil scale of the source AUROC on the 2,784-item source test set
+                dsrc = bt - (src[name] + rng.normal(0, se_src, B)); dg = bt - gb
+                out.append({"labels": v, "in_main": v in MAIN, "block": b_, "scorer": name, "n_pos": n1, "n_neg": n0,
+                            "auroc": est, "unstable": raw_out[(b_, name, v)], "boot_lo": float(np.nanpercentile(bt, 2.5)), "boot_hi": float(np.nanpercentile(bt, 97.5)),
+                            "src_auroc": float(src[name]), "minus_src": est - float(src[name]),
+                            "p_vs_src": e33.boot_p(dsrc),
+                            "gold_ref_auroc": ge, "gold_ref_lo": float(np.nanpercentile(gb, 2.5)), "gold_ref_hi": float(np.nanpercentile(gb, 97.5)),
+                            "gold_ref_bb_key": bbe, "minus_gold_ref": est - ge,
+                            "minus_gold_lo": float(np.nanpercentile(dg, 2.5)), "minus_gold_hi": float(np.nanpercentile(dg, 97.5)),
+                            "p_vs_gold": e33.boot_p(dg)})
+    o = pd.DataFrame(out)
+    for col in ("p_vs_src", "p_vs_gold"):
+        o[col + "_holm"] = o.groupby("labels")[col].transform(lambda x: e33.holm(x.to_numpy()))
+    _write("E33", "audit_auroc_bootstrap.csv", o)
+    # (d) first-return sensitivity: A1 and A3 v1 sheets with A2 (identical in both returns)
+    ann = paths.private_root() / "annotation" / "returned"
+    v1 = [str(ann / "superseded_v1" / "sheet_annotator_1.csv"), str(ann / "sheet_annotator_2.csv"), str(ann / "superseded_v1" / "sheet_annotator_3.csv")]
+    c1 = _e27_core(v1); sens = []
+    for name, sd, ss, link, pops in _e27_populations():
+        for b_, pop in pops.items():
+            pop = pop.reset_index(drop=True); L = pop.L.to_numpy(int); z = linking.logit(pop.p.to_numpy())
+            h = linking.predict(link, L, z); pos = pd.Series(np.arange(len(pop)), index=pop.row_id); s = smps[b_]
+            for tag, VV in (("final", V), ("v1", c1["variants"])):
+                for v in ("majority", "ds_hard", "maj_a2a3_panel"):
+                    yv = s[["audit_id"]].merge(VV[["audit_id", v]], on="audit_id", how="left")[v].to_numpy(float); ok = ~np.isnan(yv)
+                    est, _ = e33.diff_auroc_boot(pop.p.to_numpy(), h, pos.loc[s.row_id].to_numpy()[ok], yv[ok], 1 / s.pi.to_numpy()[ok], np.ones((1, ok.sum())))
+                    sens.append({"sheets": tag, "labels": v, "scorer": name, "seed": sd, "block": b_, "auroc": est})
+    sv = pd.DataFrame(sens).groupby(["sheets", "labels", "scorer", "block"]).auroc.mean().unstack("sheets").reset_index()
+    sv["v1_minus_final"] = sv.v1 - sv.final
+    _write("E33", "audit_v1_sensitivity.csv", sv)
+    q = {"gold_kappa_majority_v1": c1["qa"]["gold_cohen_kappa_vs_banglabait"], "gold_kappa_majority_final": c["qa"]["gold_cohen_kappa_vs_banglabait"],
+         "gold_kappa_r1_v1": c1["qa"]["gold_cohen_kappa_r1"], "gold_kappa_r1_final": c["qa"]["gold_cohen_kappa_r1"],
+         "fleiss_v1": c1["qa"]["fleiss_kappa"], "fleiss_final": c["qa"]["fleiss_kappa"]}
+    blk = ki.set_index("audit_id").block
+    for i, (f1, f0) in enumerate(zip(v1, c["files"]), 1):
+        A = pd.read_csv(f0, encoding="utf-8-sig").set_index("audit_id"); Bv = pd.read_csv(f1, encoding="utf-8-sig").set_index("audit_id").loc[A.index]
+        x, y = pd.to_numeric(A.label_0_1, errors="coerce"), pd.to_numeric(Bv.label_0_1, errors="coerce")
+        ch = (x != y) & x.notna() & y.notna()
+        q[f"a{i}_labels_changed"] = int(ch.sum()); q[f"a{i}_labels_changed_by_block"] = ch.groupby(blk.loc[A.index]).sum().astype(int).to_dict()
+        q[f"a{i}_blanks_filled"] = int((y.isna() & x.notna()).sum())
+        for tag_, S_ in (("v1", Bv), ("final", A)):  # label contradicting the chosen category
+            lab_ = pd.to_numeric(S_.label_0_1, errors="coerce"); none_ = S_.category.fillna("").astype(str).str.strip().str.lower().isin(["", "none"])
+            q[f"a{i}_contradictions_{tag_}"] = int(((lab_ == 1) & none_).sum() + ((lab_ == 0) & ~none_).sum())
+        q[f"a{i}_blank_v1"], q[f"a{i}_blank_final"] = int(y.isna().sum()), int(x.isna().sum())
+        gk = blk.loc[A.index] == "gold"; bbk = ki.set_index("audit_id").bb_label.loc[A.index]
+        q[f"a{i}_gold_changed_toward_key"] = int((ch & gk & (x == bbk)).sum()); q[f"a{i}_gold_changed_away_from_key"] = int((ch & gk & (y == bbk)).sum())
+    _write("E33", "audit_v1_quality.json", q)
+    _manifest("E33", t0, {"B": B, "level_link": "Jeffreys-smoothed isotonic link of BanglaBait label on BanglaClick level, all anchors (construct.linking_function)",
+                          "bootstrap": "stratified (by audit stratum) with-replacement resampling of sampled items; seeds averaged within replicate (common resamples); gold reference resampled independently",
+                          "source_auroc_error": "normal, sd 0.009 (Hanley-McNeil scale for the 2,784-item source test set)",
+                          "holm": "within label construction over 12 scorer x block pairs (p_vs_src, p_vs_gold) and over 4 blocks (level-rate G tests)",
+                          "main_constructions": MAIN, "excluded_from_main": ["llm", "maj_a2a3_llm"]})
+
+
+def E35(folds=5, grid=(0.3, 0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 0.95, 0.99)):
+    """One intensity or two targets (review round 4, R3-O1). Latent-variable models for the six anchor indicators
+    (BanglaBait label A, four FAST failures, trigger level): one factor (M1), two correlated factors Q = FAST and
+    R = {trigger, A} (M2), M2 with A cross-loading on Q (M3), and M1 with a direct effect of one component on A
+    (local dependence, M1+D_j). MAP estimation with a normal(0, 3) prior on loadings and direct effects (the rubric
+    indicators are near-deterministic, so unpenalised ML diverges). BIC on the log-likelihood at the MAP estimate;
+    publisher-grouped cross-fitted held-out log-likelihood; penalised likelihood-ratio tests of the direct effects;
+    profile likelihood of the M2 factor correlation."""
+    from . import e35
+    from .e33 import holm
+    from scipy.stats import chi2
+    import torch
+    t0 = time.time(); rng = np.random.default_rng(C["bootstrap_seed"] + 35)
+    a = anchors().reset_index(drop=True)
+    comp = {"factual": "f", "attribution": "a", "specificity": "s", "tone": "t"}
+    X = np.c_[a.bb_label.to_numpy(float), np.column_stack([a.fast_fail.fillna("").str.contains(k).to_numpy(float) for k in comp.values()]),
+              a.trigger_level.to_numpy(float)]
+    items = ["A"] + [f"fail_{c}" for c in comp] + ["trigger_level"]
+    kinds = ["bin"] * 5 + [("ord", 4)]
+    pat = {"M1": [[1]] * 6, "M2": [[0, 1]] + [[1, 0]] * 4 + [[0, 1]], "M3": [[1, 1]] + [[1, 0]] * 4 + [[0, 1]]}
+    specs = {k: dict(mask=v) for k, v in pat.items()}
+    for j_ in range(1, 6):
+        specs[f"M1+D_{items[j_]}"] = dict(mask=pat["M1"], direct=[(0, j_)])
+    fits, rows = {}, []
+    n, cl = len(X), a.bc_cluster.to_numpy()
+    uc = np.unique(cl); fold_of = dict(zip(uc, rng.permutation(len(uc)) % folds)); fo = np.array([fold_of[c] for c in cl])
+    for name, sp in specs.items():
+        m = e35.Model(kinds, sp["mask"], sp.get("direct", ())).fit(X, starts=3, seed=35); fits[name] = m
+        held = np.zeros(n)
+        for f_ in range(folds):
+            tr = fo != f_
+            mf = e35.Model(kinds, sp["mask"], sp.get("direct", ())).fit(X[tr], warm=m.th)
+            with torch.no_grad():
+                held[~tr] = mf.loglik(mf.th, torch.as_tensor(X[~tr]), per_item=True).numpy()
+        r = {"model": name, "loglik": m.ll, "log_posterior": m.obj, "n_params": m.n_params(), "bic": m.bic(n),
+             "heldout_loglik": float(held.sum()), "rho": abs(m.rho())}
+        for i_, it in enumerate(items):
+            for k_ in range(m.K):
+                r[f"load_{it}_f{k_ + 1}"] = float(m.loadings()[i_, k_])
+        if sp.get("direct"):
+            g_ = float(m.th["gam"][0]); se = float(m.gamma_se(X)[0]); lr = 2 * (m.obj - fits["M1"].obj)
+            r.update({"direct_on_A": items[sp["direct"][0][1]], "gamma": g_, "gamma_se": se, "lr": lr, "p_lr": float(chi2.sf(max(lr, 0), 1))})
+        r["_held"] = held; rows.append(r)
+    base = next(r for r in rows if r["model"] == "M1")["_held"]
+    for r in rows:  # paired held-out difference vs M1, publisher-cluster bootstrap SE of the sum
+        d = r["_held"] - base; dc = pd.Series(d).groupby(cl).sum().to_numpy()
+        bs = np.array([dc[rng.integers(0, len(dc), len(dc))].sum() for _ in range(2000)])
+        r["heldout_minus_M1"] = float(d.sum()); r["heldout_minus_M1_se"] = float(bs.std(ddof=1))
+    res = pd.DataFrame([{k: v for k, v in r.items() if k != "_held"} for r in rows])
+    hi_ = res.p_lr.notna(); res.loc[hi_, "p_lr_holm"] = holm(res.loc[hi_, "p_lr"].to_numpy())
+    _write("E35", "latent_models.csv", res)
+    # profile likelihood of the M2 factor correlation
+    prof = []
+    for rv in grid:
+        mp = e35.Model(kinds, pat["M2"], fixed_rho=rv).fit(X, warm=fits["M2"].th)
+        prof.append({"rho": rv, "log_posterior": mp.obj, "loglik": mp.ll})
+    pr = pd.DataFrame(prof); top = max(fits["M2"].obj, pr.log_posterior.max())
+    pr["lr_vs_max"] = 2 * (top - pr.log_posterior); pr["in_95"] = pr.lr_vs_max <= chi2.ppf(.95, 1)
+    _write("E35", "rho_profile.csv", pr)
+    # sensitivity of the local-dependence tests and of M1 vs M2 to quadrature size and prior scale: the rubric
+    # indicators are near-deterministic, loadings are large and Gauss-Hermite integration can be inaccurate
+    sens = []
+    for nodes1, nodes2 in ((61, 25), (151, 41)):
+        for psd in (2.0, 3.0, 5.0):
+            m1 = e35.Model(kinds, pat["M1"], n_nodes=nodes1, prior_sd=psd).fit(X, warm=fits["M1"].th)
+            r = {"nodes_1d": nodes1, "nodes_2d": nodes2, "prior_sd": psd, "M1_loglik": m1.ll, "M1_bic": m1.bic(n),
+                 "max_loading_M1": float(np.abs(m1.loadings()).max())}
+            for j_ in (1, 2, 4, 5):
+                md = e35.Model(kinds, pat["M1"], [(0, j_)], n_nodes=nodes1, prior_sd=psd).fit(X, warm=fits[f"M1+D_{items[j_]}"].th)
+                r[f"gamma_{items[j_]}"] = float(md.th["gam"][0]); r[f"lr_{items[j_]}"] = 2 * (md.obj - m1.obj)
+            m2 = e35.Model(kinds, pat["M2"], n_nodes=nodes2, prior_sd=psd).fit(X, warm=fits["M2"].th)
+            r.update({"M2_loglik": m2.ll, "M2_bic": m2.bic(n), "M2_rho": abs(m2.rho())})
+            sens.append(r)
+    _write("E35", "sensitivity.csv", pd.DataFrame(sens))
+    marg = pd.read_csv(OUT / "E1" / "residual_disagreement_by_rubric.csv")
+    _write("E35", "summary.json", {"n": n, "clusters": int(len(uc)), "rho_m2": abs(fits["M2"].rho()),
+                                   "rho_profile_95_min": float(pr[pr.in_95].rho.min()) if pr.in_95.any() else None,
+                                   "rho_profile_95_max": float(pr[pr.in_95].rho.max()) if pr.in_95.any() else None,
+                                   "lr_rho_099": float(pr.loc[pr.rho == 0.99, "lr_vs_max"].iloc[0]),
+                                   "bic_m1_minus_m2": fits["M1"].bic(n) - fits["M2"].bic(n),
+                                   "marginal_associations_all_positive": bool((marg.groupby("dimension").p_bb_clickbait.apply(lambda s: s.iloc[-1] > s.iloc[0])).all())})
+    _manifest("E35", t0, {"indicators": items, "estimation": "MAP, normal(0,3) prior on loadings and direct effects; Gauss-Hermite quadrature (61 nodes 1D, 25x25 2D); logistic links; 3 random starts",
+                          "crossfit": f"{folds} folds grouped by publisher cluster; held-out marginal log-likelihood",
+                          "rho_profile": list(grid), "rho_sign": "reported as |rho| (factor sign is not identified)"})
+
+
+def E34(thresholds=(0.5, 0.6, 0.7, 0.8, 0.9)):
+    """Near-duplicate scan (review round 4, R3-O7). Exact duplicates are already resolved by the normalised-title
+    hash; this scan finds near-duplicates that survive it. Character 4-gram Jaccard similarity between every
+    BanglaClick item and every BanglaBait title (all splits), after NFKC/casefold normalisation and punctuation
+    removal; exact-hash matches (the anchors) are excluded. Outputs ids and similarities only, no text."""
+    import re
+    from sklearn.feature_extraction.text import CountVectorizer
+    from .cues import normalize, PUNCT
+    t0 = time.time()
+    bb = data.banglabait_all_rows()
+    titles = pd.concat([pd.read_csv(data.raw(f"BanglaBait/repository_snapshot/{s}.csv"), usecols=["title"]).assign(
+        source_artifact="banglabait_" + s, source_row_id=lambda x: np.arange(len(x))) for s in ["train", "dev", "test"]])
+    bb = bb.merge(titles, on=["source_artifact", "source_row_id"], validate="one_to_one")
+    bc = pd.read_excel(data.raw("BanglaClick/repository_snapshot/Data/Final_4961_Dataset.xlsx"), usecols=["TEXT"])
+    bc["row_id"] = [f"bc_{i:04d}" for i in range(len(bc))]
+    pool = inference_pool()[["row_id", "env", "normalized_title_sha256"]].drop_duplicates("row_id")
+    bc = bc.merge(pool, on="row_id", how="inner")
+    clean = lambda s: re.sub(PUNCT, " ", normalize(s)).strip()
+    vec = CountVectorizer(analyzer="char", ngram_range=(4, 4), binary=True, lowercase=False)
+    vec.fit(pd.concat([bb.title.map(clean), bc.TEXT.map(clean)]))
+    A = vec.transform(bc.TEXT.map(clean)).astype(np.int32).tocsr(); Bm = vec.transform(bb.title.map(clean)).astype(np.int32).tocsr()
+    na, nb = np.asarray(A.sum(1)).ravel(), np.asarray(Bm.sum(1)).ravel()
+    bh = bb.normalized_title_sha256.to_numpy(); bsplit = bb.original_split.to_numpy()
+    best = np.zeros(len(bc)); best_split = np.empty(len(bc), object); best_train = np.zeros(len(bc))
+    for i0 in range(0, len(bc), 400):
+        I = (A[i0:i0 + 400] @ Bm.T).toarray().astype(float)
+        J = I / (na[i0:i0 + 400, None] + nb[None, :] - I + 1e-9)
+        same = bc.normalized_title_sha256.to_numpy()[i0:i0 + 400, None] == bh[None, :]
+        J[same] = 0.0
+        j = J.argmax(1); best[i0:i0 + 400] = J[np.arange(len(j)), j]; best_split[i0:i0 + 400] = bsplit[j]
+        best_train[i0:i0 + 400] = np.where(bsplit[None, :] == "train", J, 0).max(1)
+    anc = set(anchors().normalized_title_sha256)
+    out = bc[["row_id", "env"]].assign(is_anchor=bc.normalized_title_sha256.isin(anc).to_numpy(), max_jaccard=best,
+                                       max_jaccard_train=best_train, best_split=best_split)
+    _write("E34", "near_duplicates_by_item.csv", out)
+    rows = []
+    for env, g in out.groupby("env"):
+        for anc_flag, gg in (("all", g), ("non_anchor", g[~g.is_anchor])):
+            r = {"env": env, "subset": anc_flag, "n": len(gg)}
+            for th in thresholds:
+                r[f"ge_{th}"] = int((gg.max_jaccard >= th).sum()); r[f"train_ge_{th}"] = int((gg.max_jaccard_train >= th).sum())
+            rows.append(r)
+    _write("E34", "near_duplicates_summary.csv", pd.DataFrame(rows))
+    _manifest("E34", t0, {"similarity": "character 4-gram Jaccard after NFKC/casefold and punctuation removal",
+                          "excluded": "pairs with identical normalised-title hash (exact duplicates, i.e. anchors)",
+                          "reference": "all BanglaBait rows; max_jaccard_train restricts to the training split"})
 
 
 def E26(n_perm=200):
@@ -434,6 +711,58 @@ def E26(n_perm=200):
     _write("E26", "decomposition_placebo_summary.csv", s_)
     _manifest("E26", t0, {"n_perm": n_perm, "pi_source_dev": pi_s, "note": "aligned label permuted within cell; frozen models; seeds averaged in summary"})
 
+
+
+def E36(n_perm=200):
+    """Placebo null with anchor-blind scorers (review round 4, R3-O2). E26 uses the frozen R6 models, which were
+    trained on most news anchors. Here every scorer excluded all news-cell titles from training (E19 blind TF-IDF;
+    GPU source-only BanglaBERT and XLM-R), the source risk is the scorer's own held-out BanglaBait split, and the
+    news cell is analysed both in full and without the anchors."""
+    t0 = time.time(); a = anchors(); g = construct.linking_function(a); anc = set(a.normalized_title_sha256)
+    meta = add_labels(preds(), g).drop_duplicates("row_id")
+    tgt = meta[meta.dataset == "banglaclick"][["row_id", "y_r6", "y_al", "trigger_level", "fast_level"]].copy()
+    tgt["y_tr"] = (tgt.trigger_level.fillna(0) >= 1).astype(float)
+    # matched-prevalence non-source binarisation (R3-O14): journalistic-quality failures, FAST level >= 2
+    tgt["y_fq"] = (tgt.fast_level.fillna(0) >= 2).astype(float)
+    pool = inference_pool()[["row_id", "normalized_title_sha256", "y_r6"]].drop_duplicates("row_id")
+    srclab = pd.concat([pool[["row_id", "y_r6"]], meta[meta.env == "banglabait:news"][["row_id", "y_r6"]]]).drop_duplicates("row_id")
+    sc = pd.read_parquet(paths.private_root() / "predictions" / "E19" / "blind_tfidf_scores.parquet")
+    scorers = {"tfidf_lr": sc[["row_id", "env", "seed", "p", "pi_train"]]}
+    scorers.update({k: v for k, v in _xcell_scorers().items() if "|" not in k})
+    rng = np.random.default_rng(C["bootstrap_seed"] + 36); rows = []
+    for name, s in scorers.items():
+        for sd, ss in s.groupby("seed"):
+            src = ss[ss.env == "banglabait:news"].merge(srclab, on="row_id")
+            if len(src) < 100:
+                continue
+            rs, ra = decompose.source_risk(src.p.to_numpy(), src.y_r6.to_numpy()); pi_s = float(ss.pi_train.iloc[0])
+            cells = {}
+            for env in ("banglaclick:facebook", "banglaclick:twitter", "banglaclick:youtube", "banglaclick:news"):
+                e = ss[ss.env == env].drop_duplicates("row_id").merge(tgt, on="row_id").merge(pool[["row_id", "normalized_title_sha256"]], on="row_id")
+                cells[env] = e
+                if env == "banglaclick:news":
+                    cells["banglaclick:news_nonanchor"] = e[~e.normalized_title_sha256.isin(anc)]
+            for env, e in cells.items():
+                p_, y = e.p.to_numpy(), e.y_r6.to_numpy()
+                for proxy, col in (("level2", "y_al"), ("trigger", "y_tr"), ("fast2", "y_fq")):
+                    ya = e[col].to_numpy(); c = decompose.components(p_, y, ya, pi_s, rs, ra)
+                    perm = pd.DataFrame([{k: (cp := decompose.components(p_, y, rng.permutation(ya), pi_s, rs, ra))[f"{k}_R00"] - cp[f"{k}_RAP"]
+                                          for k in ("nll", "brier")} for _ in range(n_perm)])
+                    r = {"scorer": name, "seed": int(sd), "env": env, "proxy": proxy, "n": len(e)}
+                    for k in ("nll", "brier"):
+                        j = c[f"{k}_R00"] - c[f"{k}_RAP"]
+                        r.update({f"{k}_gap": c[f"{k}_gap"], f"{k}_joint": j, f"{k}_joint_placebo_mean": float(perm[k].mean()),
+                                  f"{k}_joint_excess": j - float(perm[k].mean()), f"{k}_p_perm": float((1 + (perm[k] >= j).sum()) / (1 + n_perm))})
+                    rows.append(r)
+    r = pd.DataFrame(rows); _write("E36", "placebo_blind_by_seed.csv", r)
+    num = [c for c in r.columns if c not in ("scorer", "seed", "env", "proxy")]
+    s_ = r.groupby(["proxy", "env", "scorer"])[num].mean().reset_index()
+    for k in ("nll", "brier"):
+        s_[f"{k}_excess_share"] = s_[f"{k}_joint_excess"] / s_[f"{k}_gap"]
+        s_[f"{k}_placebo_share"] = s_[f"{k}_joint_placebo_mean"] / s_[f"{k}_gap"]
+    _write("E36", "placebo_blind_summary.csv", s_)
+    _manifest("E36", t0, {"n_perm": n_perm, "scorers": list(scorers), "source_risk": "each scorer's own held-out BanglaBait split",
+                          "pi_source": "the scorer's training prevalence (pi_train)", "cells": "news full and news without anchors, plus the other BanglaClick cells"})
 
 # ---------------------------------------------------------------- E7
 def E7():
@@ -1351,7 +1680,7 @@ def E32():
                           "prediction_sets": int(len(files)), "auroc_note": "AUROC is invariant to the (monotone) prior correction"})
 
 
-EXPS = {"E24J": E24J, "E23T": E23T, "E32": E32, "E31": E31, "E30": E30, "E27": E27, "E26": E26, "E4T": lambda: E4("E4T", "trigger"), "E24": E24, "E21S": E21S, "E23C": E23C, "E23": E23, "E22": E22, "E21": E21,"E20": E20,"E19": E19,"E0": E0, "E1": E1, "E2": E2, "E3": E3, "E4": E4, "E5": E5, "E7": E7, "E10": E10, "E10T": E10T, "E11": E11, "E13": E13, "E14": E14, "E15": E15, "E16": E16, "E17": E17, "E18": E18}
+EXPS = {"E36": E36, "E35": E35, "E34": E34, "E33": E33, "E24J": E24J, "E23T": E23T, "E32": E32, "E31": E31, "E30": E30, "E27": E27, "E26": E26, "E4T": lambda: E4("E4T", "trigger"), "E24": E24, "E21S": E21S, "E23C": E23C, "E23": E23, "E22": E22, "E21": E21,"E20": E20,"E19": E19,"E0": E0, "E1": E1, "E2": E2, "E3": E3, "E4": E4, "E5": E5, "E7": E7, "E10": E10, "E10T": E10T, "E11": E11, "E13": E13, "E14": E14, "E15": E15, "E16": E16, "E17": E17, "E18": E18}
 
 if __name__ == "__main__":
     todo = sys.argv[1:] or ["all"]

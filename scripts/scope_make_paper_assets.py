@@ -107,8 +107,17 @@ rd = pd.read_csv(R / "E1/residual_disagreement_by_rubric.csv")
 prev = {r.dimension: r.n for r in rd[(rd.failed == 1)].itertuples()}
 rl["Anchors with component"] = [prev.get({"Fails Factual": "factual", "Fails Attribution": "attribution", "Fails Specificity": "specificity", "Fails Tone": "tone"}.get(t, ""), "--") for t in rl.term]
 rl["$p$"] = rl.p.map(lambda v: "$<$0.001" if v < 0.001 else f"{v:.3f}")
-tex_table(rl[["term", "Anchors with component", "OR [95\\% CI]", "$p$"]].rename(columns={"term": "BanglaClick rubric component"}),
-          "tab_rubric", r"Which BanglaClick rubric components predict the BanglaBait label on anchors? Logistic regression, HC1 errors ($n=1{,}083$ title classes).", "tab:rubric", "lrrr", wide=True)
+DIM = {"Fails Factual": "factual", "Fails Attribution": "attribution", "Fails Specificity": "specificity", "Fails Tone": "tone"}
+def _marg(term):
+    d_ = DIM.get(term)
+    if d_ is None:  # trigger level: rate at level 0 and at levels 1-3 (pooled)
+        g_ = rd[rd.dimension == "trigger_level"]; lo_ = g_[g_.failed == 0]; hi_ = g_[g_.failed > 0]
+        return f"{float((hi_.p_bb_clickbait * hi_.n).sum() / hi_.n.sum()):.2f} / {float(lo_.p_bb_clickbait.iloc[0]):.2f}"
+    g_ = rd[rd.dimension == d_].set_index("failed").p_bb_clickbait
+    return f"{g_.loc[1]:.2f} / {g_.loc[0]:.2f}"
+rl["$P(Y^{A}=1)$ with / without"] = rl.term.map(_marg)
+tex_table(rl[["term", "Anchors with component", "$P(Y^{A}=1)$ with / without", "OR [95\\% CI]", "$p$"]].rename(columns={"term": "BanglaClick rubric component", "OR [95\\% CI]": "Adjusted OR [95\\% CI]"}),
+          "tab_rubric", r"Which BanglaClick rubric components predict the BanglaBait label on anchors? Marginal source-positive rate with and without the component (trigger: level $\geq1$ vs level 0), and adjusted odds ratios from a logistic regression on all components, HC1 errors ($n=1{,}083$ title classes). Every component is positively associated with $Y^{A}$ marginally; Table~\ref{tab:latentconstruct} tests whether the adjusted pattern exceeds what one latent intensity implies.", "tab:rubric", "lrrrr", wide=True)
 
 # ---------------------------------------------------------------- Fig 3 + Table: AUROC under two constructs (frozen R6 models)
 e5 = pd.read_csv(R / "E5/calibration_adaptation_summary.csv")
@@ -1272,7 +1281,7 @@ if (R / "E27/audit_vs_identification.csv").exists():
     W += nm("AudMajPrevNews", f"{agr['majority_prevalence_by_block']['news_nonanchor']:.2f}") + nm("AudDsPrevNews", f"{aq['ds_prev_by_block']['news_nonanchor']:.2f}")
     W += nm("AudDsPrevTw", f"{aq['ds_prev_by_block']['twitter']:.2f}")
     av = pd.read_csv(R / "E27/audit_vs_identification.csv")
-    HUMAN = ["majority", "ds_soft", "ds_hard", "a2a3"]; ALLV = HUMAN + ["llm", "maj_a2a3_llm"]
+    HUMAN = ["majority", "ds_soft", "ds_hard", "a2a3"]; ALLV = list(HUMAN)  # in-session LLM rater excluded from counts (review round 4, M4)
     BLN = {"facebook": "Facebook", "youtube": "YouTube", "news_nonanchor": "non-anchor news"}
     pq = aq.get("llm_panel")
     if pq:  # external LLM panel, pre-specified (E27_LLM_PANEL_PROTOCOL.md)
@@ -1333,6 +1342,177 @@ if (R / "E27/audit_vs_identification.csv").exists():
     with open(PAPER / "numbers.tex", "a", encoding="utf-8") as fh:
         fh.write(W)
     print("E27 assets written;", W.count("newcommand"), "macros")
+
+# ---------------------------------------------------------------- E33: audit diagnostics (level-link transport, bootstrap, same-rater reference)
+W = ""
+if (R / "E33/audit_auroc_bootstrap.csv").exists():
+    import json as _json
+    MAIN = ["majority", "ds_hard", "llm_panel", "maj_a2a3_panel"]; GOODV = ["ds_hard", "llm_panel", "maj_a2a3_panel"]
+    VN = {"majority": "Majority", "ds_hard": "DS (hard)", "llm_panel": "LLM panel", "maj_a2a3_panel": "A2+A3+panel"}
+    lr = pd.read_csv(R / "E33/audit_level_rates.csv"); pb = lr.drop_duplicates(["block", "labels"]).set_index(["labels", "block"])
+    def pfmt(p):
+        return r"$<$0.001" if p < 0.001 else f"{p:.3f}" if p < 0.01 else f"{p:.2f}"
+    W += nm("LinkGoldPMaj", pfmt(pb.loc[("majority", "gold"), "p_block"]))
+    gp_ = [pb.loc[(v, "gold"), "p_block"] for v in GOODV]
+    W += nm("LinkGoldPGoodMin", f"{min(gp_):.2f}") + nm("LinkGoldPGoodMax", f"{max(gp_):.2f}")
+    for b_, k_ in (("youtube", "Yt"), ("twitter", "Tw"), ("facebook", "Fb"), ("news_nonanchor", "News")):
+        ps_ = [pb.loc[(v, b_), "p_block_holm"] for v in GOODV]
+        W += nm(f"Link{k_}PMin", pfmt(min(ps_))) + nm(f"Link{k_}PMax", pfmt(max(ps_)))
+    W += nm("LinkTwMajP", pfmt(pb.loc[("majority", "twitter"), "p_block_holm"]))
+    r_ = lr.set_index(["labels", "block", "level"])
+    for v, kv in (("llm_panel", "Panel"), ("ds_hard", "Ds")):
+        for b_, kb, l_ in (("youtube", "Yt", 1), ("twitter", "Tw", 3)):
+            x_ = r_.loc[(v, b_, l_)]
+            W += nm(f"Link{kb}{kv}Rate", f"{x_.rate:.2f}") + nm(f"Link{kb}{kv}Lo", f"{x_.lo:.2f}") + nm(f"Link{kb}{kv}Hi", f"{x_.hi:.2f}")
+    W += nm("LinkGOne", f"{r_.loc[('majority', 'gold', 1)].g:.2f}") + nm("LinkGThree", f"{r_.loc[('majority', 'gold', 3)].g:.2f}")
+    # table: per-level rates vs g for the gold block and each target block
+    BL_ = {"gold": "Gold anchors", "facebook": "Facebook", "youtube": "YouTube", "news_nonanchor": "Non-anchor news", "twitter": "Twitter"}
+    rows = []
+    for b_, bn_ in BL_.items():
+        for l_ in range(4):
+            row = [bn_ if l_ == 0 else "", str(l_), f"{r_.loc[('majority', b_, l_)].g:.2f}"]
+            for v in MAIN:
+                x_ = r_.loc[(v, b_, l_)]; row.append(f"{x_.rate:.2f} ({int(x_.k)}/{int(x_.n)})")
+            rows.append(row)
+        rows.append(["", r"$p$", ""] + [pfmt(pb.loc[(v, b_), "p_block_holm"]) for v in MAIN])
+    tex_table(pd.DataFrame(rows, columns=["Block", r"Level", r"$\hat g$"] + [VN[v] for v in MAIN]), "tab_audit_link",
+              r"Direct test of level-link transport. Audit positive rate within each BanglaClick rubric level (positives/items) against the news level link $\hat g$ estimated from the BanglaBait labels of all anchors. $p$: likelihood-ratio (G) test of $P(Y=1\mid L=l)=\hat g(l)$ for all four levels, Holm-adjusted over the four target blocks within each label construction (unadjusted for the gold block). On the gold anchors, a construction that reproduces the BanglaBait labels should not reject; the human majority does, so its target-block rejections cannot be attributed to transport. Constructions are defined in Table~\ref{tab:audit}.",
+              "tab:auditlink", "lllrrrr")
+    # bootstrap / same-rater reference
+    bt = pd.read_csv(R / "E33/audit_auroc_bootstrap.csv"); av_ = pd.read_csv(R / "E27/audit_vs_identification.csv")
+    bt = bt.merge(av_[["labels", "block", "scorer", "auroc_ALM_lo", "auroc_ALM_hi"]], on=["labels", "block", "scorer"], how="left")
+    m_ = bt[bt["labels"].isin(MAIN)]; t3_ = m_[m_.block != "twitter"]
+    W += nm("AudMainN", str(len(MAIN))) + nm("AudMainThreeN", str(len(t3_)))
+    W += nm("AudMainAboveN", str(int((t3_.boot_lo > 0.5).sum()))) + nm("AudMainInSetN", str(int(((t3_.auroc >= t3_.auroc_ALM_lo) & (t3_.auroc <= t3_.auroc_ALM_hi)).sum())))
+    tw_ = m_[m_.block == "twitter"]
+    W += nm("AudMainTwBelowN", str(int((tw_.auroc < tw_.auroc_ALM_lo).sum()))) + nm("AudMainTwN", str(len(tw_)))
+    sl_ = (m_.p_vs_gold_holm < .05) & (m_.minus_gold_ref < 0); sg2_ = (m_.p_vs_gold_holm < .05) & (m_.minus_gold_ref > 0)
+    W += nm("AudRefLossN", str(int(sl_.sum()))) + nm("AudRefGainN", str(int(sg2_.sum()))) + nm("AudRefPairs", str(len(m_)))
+    lw_ = m_[sl_]; W += nm("AudRefLossWhere", "; ".join(f"{BL_[r.block]} {MNAME[r.scorer]} ({VN[r['labels']]})" for _, r in lw_.iterrows()))
+    gw_ = m_[sg2_]; W += nm("AudRefGainWhere", "; ".join(sorted({BL_[r.block] for _, r in gw_.iterrows()}))) + nm("AudRefGainLabels", ", ".join(sorted({VN[r['labels']] for _, r in gw_.iterrows()})))
+    x_ = m_[sl_].iloc[0] if len(lw_) else None
+    if x_ is not None:
+        W += nm("AudRefLossVal", f"{x_.minus_gold_ref:+.2f}") + nm("AudRefLossLo", f"{x_.minus_gold_lo:+.2f}") + nm("AudRefLossHi", f"{x_.minus_gold_hi:+.2f}")
+    ss_ = (m_.p_vs_src_holm < .05) & (m_.minus_src < 0)
+    W += nm("AudSrcLossN", str(int(ss_.sum()))) + nm("AudSrcLossMajN", str(int((ss_ & (m_["labels"] == "majority")).sum())))
+    gr_ = m_.drop_duplicates(["labels", "scorer"])
+    W += nm("AudGoldRefMin", f"{gr_.gold_ref_auroc.min():.2f}") + nm("AudGoldRefMax", f"{gr_.gold_ref_auroc.max():.2f}")
+    W += nm("AudGoldRefPanelMin", f"{gr_[gr_['labels'] == 'llm_panel'].gold_ref_auroc.min():.2f}") + nm("AudGoldRefPanelMax", f"{gr_[gr_['labels'] == 'llm_panel'].gold_ref_auroc.max():.2f}")
+    W += nm("AudUnstableTwPanelPos", str(int(m_[(m_.block == "twitter") & (m_["labels"] == "llm_panel")].n_pos.iloc[0])))
+    W += nm("AudTwMajPos", str(int(m_[(m_.block == "twitter") & (m_["labels"] == "majority")].n_pos.iloc[0])))
+    def ci2(r):
+        return f"{r.auroc:.2f} [{r.boot_lo:.2f}, {r.boot_hi:.2f}]"
+    def dl(r):
+        s_ = "$^{*}$" if r.p_vs_gold_holm < .05 else ""
+        return f"{r.minus_gold_ref:+.2f}{s_}"
+    BL2 = {"facebook": "Facebook", "youtube": "YouTube", "news_nonanchor": "News (non-anchor)", "twitter": "Twitter"}
+    rows = []
+    for b_, bn_ in BL2.items():
+        for s_ in ("tfidf_lr", "banglabert", "xlmr"):
+            g_ = bt[(bt.block == b_) & (bt.scorer == s_)].set_index("labels")
+            row = [bn_ if s_ == "tfidf_lr" else "", MNAME[s_]]
+            for v in ("majority", "ds_hard", "llm_panel"):
+                row += [ci2(g_.loc[v]), dl(g_.loc[v])]
+            row += [f"[{g_.auroc_ALM_lo.iloc[0]:.2f}, {g_.auroc_ALM_hi.iloc[0]:.2f}]"]
+            rows.append(row)
+        np_ = bt[(bt.block == b_)].drop_duplicates("labels").set_index("labels")
+        rows.append(["", r"$n_{+}/n_{-}$"] + sum([[f"{int(np_.loc[v].n_pos)}/{int(np_.loc[v].n_neg)}", ""] for v in ("majority", "ds_hard", "llm_panel")], []) + [""])
+    tex_table(pd.DataFrame(rows, columns=["Block", "Scorer", "Majority", r"$\Delta_{\mathrm{ref}}$", "DS (hard)", r"$\Delta_{\mathrm{ref}}$ ", "LLM panel", r"$\Delta_{\mathrm{ref}}$  ", "AL+M set"]), "tab_audit",
+              r"Source-construct AUROC of the anchor-blind source models on the audited target items: difference estimator, Eq.~\eqref{eq:diff}, with level-stratified samples of 100 items per block; 95\% stratified design-bootstrap percentile intervals (" + str(4000) + r" replicates, truncated to $[0,1]$); mean over scorer seeds. $\Delta_{\mathrm{ref}}$: target AUROC minus the same scorer's AUROC on the " + "50" + r" hidden gold anchors under the same label construction (a same-rater source reference); $^{*}$ Holm-adjusted $p<0.05$ over the 12 scorer--block pairs of the construction. \emph{Majority}: majority of three annotators (pre-specified primary). \emph{DS (hard)}: Dawid--Skene annotator-error model anchored on the gold items, thresholded at 0.5 (post hoc). \emph{LLM panel}: majority of three external LLM raters (post hoc sensitivity). $n_{+}/n_{-}$: realised positives and negatives. AL+M set: identified set of Table~\ref{tab:identscorers} for the whole cell (news: all BanglaClick news). Intervals with few positives (Twitter) are uninformative.",
+              "tab:audit", "llrrrrrrr", wide=True)
+    q_ = _json.load(open(R / "E33/audit_v1_quality.json"))
+    W += nm("VOneAOneChanged", str(q_["a1_labels_changed"])) + nm("VOneAOneFilled", str(q_["a1_blanks_filled"])) + nm("VOneAThreeFilled", str(q_["a3_blanks_filled"]))
+    W += nm("VOneAOneGoldChanged", str(q_["a1_labels_changed_by_block"].get("gold", 0))) + nm("VOneAThreeChanged", str(q_["a3_labels_changed"]))
+    W += nm("VOneAOneToward", str(q_["a1_gold_changed_toward_key"])) + nm("VOneAOneAway", str(q_["a1_gold_changed_away_from_key"]))
+    W += nm("VOneAOneContra", str(q_["a1_contradictions_v1"])) + nm("VOneAOneContraFinal", str(q_["a1_contradictions_final"])) + nm("VOneAThreeContra", str(q_["a3_contradictions_final"]))
+    W += nm("VOneGoldKappa", f"{q_['gold_kappa_majority_v1']:.2f}") + nm("VOneFleiss", f"{q_['fleiss_v1']:.2f}")
+    sv_ = pd.read_csv(R / "E33/audit_v1_sensitivity.csv")
+    W += nm("VOneMaxAbsDiff", f"{sv_.v1_minus_final.abs().max():.2f}")
+    nn_ = sv_[(sv_.block == "news_nonanchor") & (sv_["labels"] == "majority")].v1_minus_final
+    W += nm("VOneNewsMajMin", f"{nn_.min():+.2f}") + nm("VOneNewsMajMax", f"{nn_.max():+.2f}")
+    with open(PAPER / "numbers.tex", "a", encoding="utf-8") as fh:
+        fh.write(W)
+    print("E33 assets written;", W.count("newcommand"), "macros")
+
+# ---------------------------------------------------------------- E34: near-duplicate scan
+W = ""
+if (R / "E34/near_duplicates_summary.csv").exists():
+    nd = pd.read_csv(R / "E34/near_duplicates_summary.csv").set_index(["env", "subset"])
+    na_ = nd.xs("non_anchor", level="subset")
+    W += nm("NdNonAnchorSix", str(int(na_["ge_0.6"].sum()))) + nm("NdNonAnchorFive", str(int(na_["ge_0.5"].sum()))) + nm("NdNonAnchorEight", str(int(na_["ge_0.8"].sum())))
+    W += nm("NdNonAnchorTotal", f"{int(na_.n.sum()):,}")
+    W += nm("NdNewsSix", str(int(nd.loc[("banglaclick:news", "non_anchor"), "ge_0.6"])))
+    with open(PAPER / "numbers.tex", "a", encoding="utf-8") as fh:
+        fh.write(W)
+    print("E34 assets written;", W.count("newcommand"), "macros")
+
+# ---------------------------------------------------------------- E36: placebo with anchor-blind scorers
+W = ""
+if (R / "E36/placebo_blind_summary.csv").exists():
+    pb36 = pd.read_csv(R / "E36/placebo_blind_summary.csv")
+    for env_, k_ in (("banglaclick:news", "News"), ("banglaclick:news_nonanchor", "NonAnc"), ("banglaclick:facebook", "Fb"), ("banglaclick:twitter", "Tw")):
+        x_ = pb36[(pb36.env == env_) & pb36.proxy.isin(["level2", "trigger"])]
+        W += nm(f"PbBl{k_}Min", f"{x_.nll_excess_share.min():.2f}") + nm(f"PbBl{k_}Max", f"{x_.nll_excess_share.max():.2f}")
+        fq_ = pb36[(pb36.env == env_) & (pb36.proxy == "fast2")]
+        if len(fq_):
+            W += nm(f"PbFq{k_}Min", f"{fq_.nll_excess_share.min():.2f}") + nm(f"PbFq{k_}Max", f"{fq_.nll_excess_share.max():.2f}")
+        W += nm(f"PbBl{k_}PlMin", f"{x_.nll_placebo_share.min():.2f}") + nm(f"PbBl{k_}PlMax", f"{x_.nll_placebo_share.max():.2f}")
+    W += nm("PbBlPermMax", f"{pd.read_csv(R / 'E36/placebo_blind_by_seed.csv').nll_p_perm.max():.3f}")
+    W += nm("PbBlNonAncN", str(int(pb36[pb36.env == "banglaclick:news_nonanchor"].n.iloc[0])))
+    with open(PAPER / "numbers.tex", "a", encoding="utf-8") as fh:
+        fh.write(W)
+    print("E36 assets written;", W.count("newcommand"), "macros")
+
+# ---------------------------------------------------------------- E35: one intensity or two targets (latent models on the anchors)
+W = ""
+if (R / "E35/summary.json").exists():
+    import json as _json
+    lm = pd.read_csv(R / "E35/latent_models.csv").set_index("model"); s35 = _json.load(open(R / "E35/summary.json"))
+    IT = {"fail_factual": "factual failure", "fail_attribution": "attribution failure", "fail_specificity": "specificity failure",
+          "fail_tone": "tone failure", "trigger_level": r"trigger level $\geq1$"}
+    def pf(p):
+        return r"$<$0.001" if p < 0.001 else f"{p:.3f}" if p < 0.01 else f"{p:.2f}"
+    for k_, w_ in (("fail_factual", "Fact"), ("fail_attribution", "Attr"), ("fail_specificity", "Spec"), ("fail_tone", "Tone"), ("trigger_level", "Trig")):
+        r_ = lm.loc[f"M1+D_{k_}"]
+        W += nm(f"Lv{w_}Gamma", f"{r_.gamma:+.2f}") + nm(f"Lv{w_}GammaSe", f"{r_.gamma_se:.2f}") + nm(f"Lv{w_}P", pf(r_.p_lr_holm))
+        W += nm(f"Lv{w_}Held", f"{r_.heldout_minus_M1:+.1f}") + nm(f"Lv{w_}HeldSe", f"{r_.heldout_minus_M1_se:.1f}")
+    W += nm("LvBicMOneMinusMTwo", f"{s35['bic_m1_minus_m2']:+.1f}") + nm("LvRho", f"{s35['rho_m2']:.2f}")
+    W += nm("LvRhoLo", f"{s35['rho_profile_95_min']:.2f}" if s35["rho_profile_95_min"] is not None else "--")
+    W += nm("LvRhoHi", f"{s35['rho_profile_95_max']:.2f}" if s35["rho_profile_95_max"] is not None else "--")
+    W += nm("LvLrRhoOne", f"{s35['lr_rho_099']:.1f}") + nm("LvN", f"{s35['n']:,}") + nm("LvClusters", str(s35["clusters"]))
+    W += nm("LvHeldMTwo", f"{lm.loc['M2'].heldout_minus_M1:+.1f}") + nm("LvHeldMTwoSe", f"{lm.loc['M2'].heldout_minus_M1_se:.1f}")
+    W += nm("LvHeldMThree", f"{lm.loc['M3'].heldout_minus_M1:+.1f}") + nm("LvHeldMThreeSe", f"{lm.loc['M3'].heldout_minus_M1_se:.1f}")
+    W += nm("LvBicBest", lm.bic.idxmin().replace("M1+D_", "M1 + direct ").replace("_", " "))
+    rows = []
+    NAMES = {"M1": "M1: one factor", "M2": "M2: two factors, Q (FAST) and R (trigger, $Y^{A}$)", "M3": "M3: M2 with $Y^{A}$ on Q"}
+    for m_, r_ in lm.iterrows():
+        nmz = NAMES.get(m_, "M1 + direct effect of " + IT.get(m_.replace("M1+D_", ""), m_) + r" on $Y^{A}$")
+        g_ = f"{r_.gamma:+.2f} ({r_.gamma_se:.2f})" if pd.notna(r_.get("gamma")) else ""
+        ph = pf(r_.p_lr_holm) if pd.notna(r_.get("p_lr_holm")) else ""
+        rho_ = f"{r_.rho:.2f}" if pd.notna(r_.rho) else ""
+        held = f"{r_.heldout_minus_M1:+.1f} ({r_.heldout_minus_M1_se:.1f})" if m_ != "M1" else "0"
+        rows.append([nmz, int(r_.n_params), f"{r_.bic:.1f}", held, rho_, g_, ph])
+    tex_table(pd.DataFrame(rows, columns=["Model", "Par.", "BIC", r"$\Delta$ held-out LL (SE)", r"$|\rho|$", r"$\gamma$ (SE)", r"$p_{\mathrm{Holm}}$"]), "tab_latent_construct",
+              r"One intensity or two targets: latent-variable models for the six anchor indicators (BanglaBait label $Y^{A}$, four FAST failures, trigger level; " + f"{s35['n']:,}" + r" anchors). MAP estimates with a normal(0, 3) prior on loadings and direct effects; BIC from the log-likelihood at the MAP estimate. $\Delta$ held-out LL: cross-fitted held-out log-likelihood minus that of M1 (five folds grouped by publisher; SE from a publisher-cluster bootstrap). $\gamma$: direct effect of a rubric component on $Y^{A}$ beyond the common factor (logit scale), with a likelihood-ratio test against M1, Holm-adjusted over the five components. Under one intensity with a different threshold, every $\gamma$ is zero.",
+              "tab:latentconstruct", "lrrrrrr")
+    if (R / "E35/sensitivity.csv").exists():
+        sv35 = pd.read_csv(R / "E35/sensitivity.csv")
+        rows = []
+        for _, r_ in sv35.iterrows():
+            rows.append([f"{int(r_.nodes_1d)} / {int(r_.nodes_2d)}", f"{r_.prior_sd:.0f}", f"{r_.max_loading_M1:.1f}",
+                         f"{r_.gamma_trigger_level:+.2f} ({r_.lr_trigger_level:.1f})", f"{r_.gamma_fail_factual:+.2f} ({r_.lr_fail_factual:.1f})",
+                         f"{r_.gamma_fail_attribution:+.2f} ({r_.lr_fail_attribution:.1f})", f"{r_.gamma_fail_tone:+.2f} ({r_.lr_fail_tone:.1f})",
+                         f"{r_.M1_bic - r_.M2_bic:+.1f}", f"{r_.M2_rho:.3f}"])
+        tex_table(pd.DataFrame(rows, columns=["Nodes (1D/2D)", "Prior sd", "Max. loading", r"$\gamma$ trigger (LR)", r"$\gamma$ factual (LR)",
+                                              r"$\gamma$ attribution (LR)", r"$\gamma$ tone (LR)", "BIC M1$-$M2", r"$|\rho|$ M2"]), "tab_latent_sens",
+                  r"Sensitivity of the latent-model results to the number of Gauss--Hermite nodes and to the prior scale on loadings and direct effects. $\gamma$: direct effect on $Y^{A}$ beyond the common factor, with its penalised likelihood-ratio statistic against M1 (1 df). M2 is reported for completeness: its factor correlation runs to the boundary (0.995) and its fit changes with the quadrature, so it is not interpreted.",
+                  "tab:latentsens", "lrrrrrrrr", wide=True)
+        W += nm("LvSensTrigLrMin", f"{sv35.lr_trigger_level.min():.1f}") + nm("LvSensFactLrMin", f"{sv35.lr_fail_factual.min():.1f}")
+        W += nm("LvSensTrigGammaMin", f"{sv35.gamma_trigger_level.min():+.2f}") + nm("LvSensTrigGammaMax", f"{sv35.gamma_trigger_level.max():+.2f}")
+        W += nm("LvSensFactGammaMin", f"{sv35.gamma_fail_factual.min():+.2f}") + nm("LvSensFactGammaMax", f"{sv35.gamma_fail_factual.max():+.2f}")
+    with open(PAPER / "numbers.tex", "a", encoding="utf-8") as fh:
+        fh.write(W)
+    print("E35 assets written;", W.count("newcommand"), "macros")
 
 # ---------------------------------------------------------------- E28: ablations of the cut-point model for the transformers
 W = ""

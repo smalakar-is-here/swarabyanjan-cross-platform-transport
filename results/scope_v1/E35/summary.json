@@ -1,0 +1,10 @@
+{
+ "n": 1083,
+ "clusters": 35,
+ "rho_m2": 0.9949999999999912,
+ "rho_profile_95_min": null,
+ "rho_profile_95_max": null,
+ "lr_rho_099": 17.200196663055976,
+ "bic_m1_minus_m2": 44.85390222116621,
+ "marginal_associations_all_positive": true
+}

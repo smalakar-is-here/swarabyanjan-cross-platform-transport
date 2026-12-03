@@ -1,0 +1,9 @@
+env,subset,n,ge_0.5,train_ge_0.5,ge_0.6,train_ge_0.6,ge_0.7,train_ge_0.7,ge_0.8,train_ge_0.8,ge_0.9,train_ge_0.9
+banglaclick:facebook,all,1961,1,1,1,1,0,0,0,0,0,0
+banglaclick:facebook,non_anchor,1961,1,1,1,1,0,0,0,0,0,0
+banglaclick:news,all,1500,160,137,118,100,81,65,51,41,18,15
+banglaclick:news,non_anchor,400,4,4,1,1,0,0,0,0,0,0
+banglaclick:twitter,all,500,0,0,0,0,0,0,0,0,0,0
+banglaclick:twitter,non_anchor,500,0,0,0,0,0,0,0,0,0,0
+banglaclick:youtube,all,1000,1,1,1,1,0,0,0,0,0,0
+banglaclick:youtube,non_anchor,1000,1,1,1,1,0,0,0,0,0,0
