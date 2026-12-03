@@ -40,11 +40,15 @@ The exact model string and the date are recorded from the interface at labelling
   - the 449 items as `{id, text}` only.
 - **What each rater does not see:** block, platform, rubric level, gold status, BanglaBait labels, human
   labels and the Claude rater's labels.
-- **Item order.** Each rater gets its own random order, in nine batches of at most 50 items. Each rater uses
-  one fresh chat.
+- **Delivery.** Each rater gets one zip and one fixed prompt in a fresh chat. The zip holds the guideline
+  and a CSV of the items in the rater's own random order. The rater returns the completed CSV as a zip.
+- **Labels must be the rater's own judgement.** The prompt forbids labelling with keyword lists, regular
+  expressions, scripted heuristics, classifiers or other models. Code may be used only to read and write
+  the file. If a rater is seen labelling by script, the coordinator asks it to judge each item itself.
 - **One pass, no relabelling.**
-  - If a reply is incomplete, the same batch is asked for again. No label is ever questioned.
-  - Intake (`... intake <alias> <raw>`) refuses missing, unknown or conflicting rows. It writes each
+  - If a rater stops part-way, the coordinator writes only "continue". No label is ever questioned.
+  - Intake (`... intake <alias> <returned zip> --model ... --date ...`) refuses missing, unknown,
+    duplicated or invalid rows, and rows whose text was altered. It writes each
     rater's labels once, with a hash.
   - A re-run must use a new alias and is reported as a separate run.
 - **Failure handling.** A rater that cannot complete the pack is reported as missing. It is not replaced.
