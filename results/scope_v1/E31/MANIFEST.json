@@ -1,10 +1,10 @@
 {
  "experiment": "E31",
  "scope_version": "1.0.0",
- "wall_seconds": 605.2,
+ "wall_seconds": 132.6,
  "config_sha256": "22053e3efd0c674c5db8aa24a4855b991b235dbae24125e161d11874d12aa2a4",
- "python": "3.13.3",
- "platform": "Windows-11-10.0.26300-SP0",
+ "python": "3.12.3",
+ "platform": "Linux-6.8.0-151-generic-x86_64-with-glibc2.39",
  "versions": {
   "numpy": "2.5.5",
   "pandas": "2.3.3",

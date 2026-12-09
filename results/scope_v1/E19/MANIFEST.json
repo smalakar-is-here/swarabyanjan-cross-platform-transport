@@ -1,10 +1,10 @@
 {
  "experiment": "E19",
  "scope_version": "1.0.0",
- "wall_seconds": 2526.2,
+ "wall_seconds": 618.1,
  "config_sha256": "22053e3efd0c674c5db8aa24a4855b991b235dbae24125e161d11874d12aa2a4",
- "python": "3.13.3",
- "platform": "Windows-11-10.0.26300-SP0",
+ "python": "3.12.3",
+ "platform": "Linux-6.8.0-151-generic-x86_64-with-glibc2.39",
  "versions": {
   "numpy": "2.5.5",
   "pandas": "2.3.3",
@@ -55,6 +55,6 @@
  "v3": "anchor budget 50-800, cluster-wise subsamples, 200 draws",
  "v2": "200 draws; kappa_score in {0,1,2}, delta_label in {0,1}; 60% target fit share",
  "bootstrap": "300 draws; anchor publisher clusters (link refit) x target clusters; seed-averaged",
- "repro_check_max_abs_diff_vs_E10_source_only_news": 0.0,
+ "repro_check_max_abs_diff_vs_E10_source_only_news": 3.3480354044712612e-09,
  "primary_link": "flexible score function (linear spline, hinges at anchor quartiles of the logit); chosen because the linear link is misspecified for bimodal transformer logits (diagnosed in V2); both are reported, and V1 gives the cross-fitted anchor NLL of each"
 }

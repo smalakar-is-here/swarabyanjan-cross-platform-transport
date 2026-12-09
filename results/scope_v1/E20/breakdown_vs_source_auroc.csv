@@ -23,6 +23,14 @@ banglabert,banglaclick:news,2718,contains,0
 banglabert,banglaclick:facebook,2718,contains,0
 banglabert,banglaclick:youtube,2718,contains,0
 banglabert,banglaclick:twitter,2718,contains,0
+banglabert,banglaclick:news,31415,contains,0
+banglabert,banglaclick:facebook,31415,contains,0
+banglabert,banglaclick:youtube,31415,contains,0
+banglabert,banglaclick:twitter,31415,contains,0
+banglabert,banglaclick:news,65537,contains,0
+banglabert,banglaclick:facebook,65537,contains,0
+banglabert,banglaclick:youtube,65537,contains,0
+banglabert,banglaclick:twitter,65537,contains,0
 xlmr,banglaclick:news,42,contains,0
 xlmr,banglaclick:facebook,42,contains,0
 xlmr,banglaclick:youtube,42,contains,0
@@ -35,3 +43,11 @@ xlmr,banglaclick:news,2718,contains,0
 xlmr,banglaclick:facebook,2718,contains,0
 xlmr,banglaclick:youtube,2718,contains,0
 xlmr,banglaclick:twitter,2718,contains,0
+xlmr,banglaclick:news,31415,contains,0
+xlmr,banglaclick:facebook,31415,contains,0
+xlmr,banglaclick:youtube,31415,contains,0
+xlmr,banglaclick:twitter,31415,contains,0
+xlmr,banglaclick:news,65537,contains,0
+xlmr,banglaclick:facebook,65537,contains,0
+xlmr,banglaclick:youtube,65537,contains,0
+xlmr,banglaclick:twitter,65537,contains,0
