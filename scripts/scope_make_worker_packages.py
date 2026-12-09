@@ -41,22 +41,30 @@ _E29 = [(p, l) for p in ("pooled_erm", "group_dro", "source_only") for l in ("r6
 UNITS.update({f"w{23 + i:02d}": dict(model=m, protocol=p, label=l, seeds=[31415, 65537]) for i, (m, (p, l)) in enumerate(
     [(m, pl) for m in ("banglabert", "xlmr") for pl in _E29])})
 
+# E40 (2026-12-04) Group DRO step-size sensitivity, BanglaBERT, seeds 42/137/2718: eta in {0.001, 0.1, 1} next to the
+# E10 setting 0.01. Outputs are tagged group_dro_eta<eta> so they never mix with the eta = 0.01 predictions.
+UNITS.update({f"w{37 + i:02d}": dict(model="banglabert", protocol="group_dro", label=l, eta=e, machine="NvidiaTeslaT4")
+              for i, (e, l) in enumerate([(e, l) for e in ("0.001", "0.1", "1") for l in ("r6", "aligned")])})
+# E41 (2026-12-04) seeds 31415 and 65537 for the E28 transformer ablations, so the ablations also use five seeds.
+UNITS.update({f"w{43 + i:02d}": dict(model=m, protocol=p, label=l, seeds=[31415, 65537], machine="NvidiaTeslaT4")
+              for i, (m, (p, l)) in enumerate([(m, pl) for m in ("banglabert", "xlmr") for pl in _E28])})
+
 
 def build(unit, mode="full", owner="OWNER", dataset_owner="DATASET_OWNER", gpu=True, protocol=None):
     u = dict(UNITS[unit]); u["protocol"] = protocol or u["protocol"]
     sha = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip() or "uncommitted"
     src = TEMPLATE.read_text(encoding="utf-8")
     for k, v in {"__MODEL__": u["model"], "__MODE__": mode, "__GIT_SHA__": sha, "__PROTOCOL__": u["protocol"],
-                 "__LABELS__": json.dumps([u["label"]]), "__TARGETS__": json.dumps(u.get("targets", [])), "__SEEDS__": json.dumps(u.get("seeds", []))}.items():
+                 "__LABELS__": json.dumps([u["label"]]), "__TARGETS__": json.dumps(u.get("targets", [])), "__SEEDS__": json.dumps(u.get("seeds", [])), **({"__DRO_ETA__": u["eta"]} if "eta" in u else {})}.items():
         src = src.replace(k, v)
-    slug = (f"scope-e10-{unit}-{u['model']}-{u['protocol'].replace('_', '')}-{u['label']}" + ("-5seed" if u.get("seeds") else "")
+    slug = (f"scope-e10-{unit}-{u['model']}-{u['protocol'].replace('_', '')}-{u['label']}" + ("-5seed" if u.get("seeds") else "") + (f"-eta{u['eta'].replace('.', 'p')}" if "eta" in u else "")
             + ("" if mode == "full" else "-probe"))
     d = BUILD / slug; d.mkdir(parents=True, exist_ok=True)
     (d / "run.py").write_text(src, encoding="utf-8")
     (d / "kernel-metadata.json").write_text(json.dumps({
         "id": f"{owner}/{slug}", "title": slug, "code_file": "run.py", "language": "python", "kernel_type": "script",
         "is_private": True, "enable_gpu": gpu, "enable_internet": True,
-        **({"machine_shape": "NvidiaTeslaP100"} if gpu else {}),
+        **({"machine_shape": u.get("machine", "NvidiaTeslaT4")} if gpu else {}),
         "dataset_sources": [f"{dataset_owner}/scope-training-pool-v1"], "competition_sources": [], "kernel_sources": []}, indent=1))
     return d
 

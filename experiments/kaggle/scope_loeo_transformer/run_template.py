@@ -20,7 +20,8 @@ from transformers import AutoTokenizer, AutoModelForSequenceClassification, get_
 MODEL, MODE, GIT_SHA = "__MODEL__", "__MODE__", "__GIT_SHA__"
 PROTOCOL = "__PROTOCOL__" if not "__PROTOCOL__".startswith("__") else "pooled_erm"
 _sel = lambda s, d: (json.loads(s) or d) if not s.startswith("__") else d  # placeholders sit in single quotes
-DRO_ETA = 0.01
+DRO_ETA = float("__DRO_ETA__") if not "__DRO_ETA__".startswith("__") else 0.01  # E40 overrides the step size
+TAG = PROTOCOL if DRO_ETA == 0.01 else f"{PROTOCOL}_eta{DRO_ETA:g}"  # output-name tag; equals PROTOCOL for every unit before E40
 REPO = {"banglabert": ("csebuetnlp/banglabert", "9ce791f330578f50da6bc52b54205166fb5d1c8c", 2),
         "xlmr": ("FacebookAI/xlm-roberta-base", "e73636d4f797dec63c3081bb6ed5c7b0bb3f2089", 3)}[MODEL]
 BS, LR, WD, WARM, MAXLEN = 16, 2e-5, 0.01, 0.1, 128
@@ -130,7 +131,7 @@ for lab in LABELS:
     ycol = "y_r6" if lab == "r6" else "y_al"
     for tgt in (TARGETS if MODE == "full" else TARGETS[:1]):
         for seed in (SEEDS if MODE == "full" else SEEDS[:1]):
-            suffix = "" if PROTOCOL == "pooled_erm" else f"_{PROTOCOL}"
+            suffix = "" if PROTOCOL == "pooled_erm" else f"_{TAG}"
             fn = OUT / f"pred_{MODEL}_{lab}_{tgt.replace(':', '-')}_s{seed}{suffix}.parquet"
             if fn.exists():
                 continue
@@ -201,7 +202,7 @@ for lab in LABELS:
                     T = fit_T(zv, np.where(rv == 1, (kv >= tb).astype(float), kv))
                     z = zt - th[con]
                     pd.DataFrame({"row_id": test.row_id.to_numpy(), "logit": z, "temperature": T, "p_calibrated": 1 / (1 + np.exp(-z / T))}).to_parquet(
-                        OUT / f"pred_{MODEL}_{lab2}_{tgt.replace(':', '-')}_s{seed}_{PROTOCOL}.parquet", index=False)
+                        OUT / f"pred_{MODEL}_{lab2}_{tgt.replace(':', '-')}_s{seed}_{TAG}.parquet", index=False)
             elif RB:
                 b_ = bias.detach().cpu().numpy(); treg = int(regime(test)[0]); rv = regime(va)
                 T = fit_T(logits(model, va.title.tolist()) - b_[rv], ybin(va))
@@ -222,18 +223,18 @@ for lab in LABELS:
                 zo = logits(model, oth.title.tolist())
                 pd.DataFrame({"row_id": oth.row_id.to_numpy(), "env": oth.env.to_numpy(), "logit": zo, "temperature": T,
                               "p_calibrated": 1 / (1 + np.exp(-zo / T))}).to_parquet(
-                    OUT / f"xcell_{MODEL}_{lab}_heldout-{tgt.replace(':', '-')}_s{seed}_{PROTOCOL}.parquet", index=False)
+                    OUT / f"xcell_{MODEL}_{lab}_heldout-{tgt.replace(':', '-')}_s{seed}_{TAG}.parquet", index=False)
                 # Source held-out reference for E20: the same model on its cluster-grouped 10% validation split of
                 # BanglaBait (never trained on; used only for T, which leaves AUROC unchanged).
                 zv_ = logits(model, va.title.tolist())
                 pd.DataFrame({"row_id": va.row_id.to_numpy(), "logit": zv_, "temperature": T,
                               "p_calibrated": 1 / (1 + np.exp(-zv_ / T))}).to_parquet(
-                    OUT / f"srcval_{MODEL}_{lab}_heldout-{tgt.replace(':', '-')}_s{seed}_{PROTOCOL}.parquet", index=False)
-            rec = {"model": MODEL, "protocol": PROTOCOL, "envs": envs, "dro_q": q.tolist() if PROTOCOL == "group_dro" else None,
+                    OUT / f"srcval_{MODEL}_{lab}_heldout-{tgt.replace(':', '-')}_s{seed}_{TAG}.parquet", index=False)
+            rec = {"model": MODEL, "protocol": PROTOCOL, "envs": envs, "dro_q": q.tolist() if PROTOCOL == "group_dro" else None, "dro_eta": DRO_ETA,
                    "cuts": {k: float(v) for k, v in th.items()} if (LAT or RB) else None, "anchors_removed": n_anchor_removed, "label": lab, "target": tgt, "seed": seed, "n_train": len(tr), "n_val": len(va),
                    "n_test": len(test), "temperature": float(T), "seconds": round(time.time() - t0, 1),
                    "repo": REPO[0], "revision": REPO[1], "epochs": REPO[2], "git_sha": GIT_SHA, "mode": MODE}
             log.append(rec); print(json.dumps(rec), flush=True)
             del model, opt; torch.cuda.empty_cache()
-            (OUT / f"runlog_{MODEL}{'' if PROTOCOL == 'pooled_erm' else '_' + PROTOCOL}.json").write_text(json.dumps(log, indent=1))
+            (OUT / f"runlog_{MODEL}{'' if PROTOCOL == 'pooled_erm' else '_' + TAG}.json").write_text(json.dumps(log, indent=1))
 print("DONE", flush=True)

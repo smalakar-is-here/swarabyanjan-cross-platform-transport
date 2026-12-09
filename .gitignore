@@ -68,3 +68,10 @@ paper_scope/
 # Kaggle orchestration (aliases only; no tokens)
 docs/scope/KAGGLE_ACCOUNT_REGISTRY.md
 docs/scope/ACCOUNT_USERNAME_MAP.json
+
+# multi-account dispatch scripts (read the out-of-tree token store; never committed)
+scripts/scope_multi_queue.py
+scripts/scope_queue_e28e29.py
+scripts/scope_fanout_queue.py
+scripts/scope_fanout_e40e41.py
+_kaggle_logs/

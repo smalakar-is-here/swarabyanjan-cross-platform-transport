@@ -1,0 +1,60 @@
+{
+ "experiment": "E38",
+ "scope_version": "1.0.0",
+ "wall_seconds": 1512.4,
+ "config_sha256": "22053e3efd0c674c5db8aa24a4855b991b235dbae24125e161d11874d12aa2a4",
+ "python": "3.13.3",
+ "platform": "Windows-11-10.0.26300-SP0",
+ "versions": {
+  "numpy": "2.5.5",
+  "pandas": "2.3.3",
+  "scikit-learn": "1.6.1",
+  "scipy": "1.16.3",
+  "statsmodels": "0.14.6"
+ },
+ "outputs": [
+  "contrasts_vs_source_only.csv",
+  "grid_results.csv",
+  "selected_configs.csv",
+  "summary.json"
+ ],
+ "seeds": [
+  42,
+  137,
+  2718
+ ],
+ "grids": {
+  "C": [
+   0.25,
+   1.0,
+   4.0
+  ],
+  "eta": [
+   0.1,
+   0.3,
+   1.0,
+   3.0,
+   10.0
+  ],
+  "clip": [
+   [
+    0.2,
+    5.0
+   ],
+   [
+    0.1,
+    10.0
+   ],
+   [
+    0.05,
+    20.0
+   ],
+   [
+    0.01,
+    100.0
+   ]
+  ]
+ },
+ "selection": "deployable: validation NLL on the training pool's cluster-grouped 10% split (worst-environment NLL for group_dro); oracle: highest target AUROC (uses target labels)",
+ "contrast": "AUROC(method) - AUROC(source_only) under the same rule, seed-averaged, 1,000-draw publisher/channel cluster bootstrap, Holm over 20 contrasts per label x rule"
+}

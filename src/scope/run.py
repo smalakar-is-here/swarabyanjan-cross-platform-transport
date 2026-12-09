@@ -1682,6 +1682,254 @@ def E32():
 
 EXPS = {"E36": E36, "E35": E35, "E34": E34, "E33": E33, "E24J": E24J, "E23T": E23T, "E32": E32, "E31": E31, "E30": E30, "E27": E27, "E26": E26, "E4T": lambda: E4("E4T", "trigger"), "E24": E24, "E21S": E21S, "E23C": E23C, "E23": E23, "E22": E22, "E21": E21,"E20": E20,"E19": E19,"E0": E0, "E1": E1, "E2": E2, "E3": E3, "E4": E4, "E5": E5, "E7": E7, "E10": E10, "E10T": E10T, "E11": E11, "E13": E13, "E14": E14, "E15": E15, "E16": E16, "E17": E17, "E18": E18}
 
+
+# ================================================================ E37-E39 (2026-12-04): limitations of the narrative pass
+def _ident_write(exp, mc, va, pt, bt, rel):
+    """Same summaries as E20, written under another experiment id."""
+    _write(exp, "m_check.csv", mc)
+    _write(exp, "validation_summary.csv", va.groupby(["scorer", "metric"]).agg(
+        coverage_AL=("in_AL", "mean"), coverage_ALM=("in_ALM", "mean"), width_AL=("width_AL", "mean"), width_ALM=("width_ALM", "mean"),
+        mean_miss_ALM=("dist_ALM", "mean"), truth_minus_const=("truth_minus_const", "mean"), n_folds=("truth", "size")).reset_index())
+    _write(exp, "identified_sets_by_seed.csv", pt)
+    summ = pt.groupby(["scorer", "env"]).mean(numeric_only=True).reset_index().drop(columns="seed")
+    q = lambda v, a: float(np.nanpercentile(v, a))
+    cs = []
+    for (scn, env), g in bt.groupby(["scorer", "env"]):
+        row = {"scorer": scn, "env": env}
+        for m in ("auroc", "nll", "brier"):
+            for a in ("AL", "ALM"):
+                row[f"{m}_{a}_cs_lo"] = q(g[f"{m}_{a}_lo"], 2.5); row[f"{m}_{a}_cs_hi"] = q(g[f"{m}_{a}_hi"], 97.5)
+        row["prevalence_AL_lo"], row["prevalence_AL_hi"] = q(g.prevalence_AL, 2.5), q(g.prevalence_AL, 97.5)
+        cs.append(row)
+    _write(exp, "identified_sets_summary.csv", summ.merge(pd.DataFrame(cs), on=["scorer", "env"]))
+    r = rel[rel.metric != "auroc_breakdown_vs_source"]
+    _write(exp, "relaxation_summary.csv", r.groupby(["scorer", "env", "metric", "delta"]).mean(numeric_only=True).reset_index().drop(columns="seed"))
+    bk = rel[rel.metric == "auroc_breakdown_vs_source"]
+    _write(exp, "breakdown_vs_source_auroc.csv", bk[["scorer", "env", "seed", "side", "delta_star"]])
+
+
+def _trigger_series():
+    return data.banglaclick_levels().set_index("row_id").trigger_level.fillna(0).astype(int).clip(0, 3)
+
+
+def E37():
+    """Trigger-link identification (limitation: the identified sets and the transport test used the level link only).
+    The surrogate is the BanglaClick lure-trigger level T in {0..3} instead of the rubric level L: link
+    g_T(t) = P(Y_A = 1 | T = t) on the anchors (Jeffreys + isotonic, as construct.linking_function), identified sets
+    (AL, AL+M) and their anchor cross-fit validation exactly as E20, and the audit transport test of E33(a) per trigger
+    level (audit items were sampled by rubric level with proportional allocation, so trigger-level rates are
+    approximately self-weighting; reported as such)."""
+    from . import e20, e33
+    t0 = time.time(); pool = inference_pool(); anc = anchors(); rng = np.random.default_rng(C["bootstrap_seed"] + 37)
+    tr = _trigger_series(); lv = data.banglaclick_levels().set_index("row_id").level.astype(int)
+    # links side by side, with anchor counts
+    a = anc.copy(); a["T"] = a.trigger_level.fillna(0).astype(int).clip(0, 3)
+    gT = construct.linking_function(pd.DataFrame({"bc_level": a["T"], "bb_label": a.bb_label}))
+    gL = construct.linking_function(a)
+    _write("E37", "links.csv", pd.DataFrame({"stratum": range(4), "n_trigger": [int((a["T"] == t).sum()) for t in range(4)],
+                                             "pos_trigger": [int(a.loc[a["T"] == t, "bb_label"].sum()) for t in range(4)], "g_trigger": gT,
+                                             "n_level": [int((a.bc_level == l).sum()) for l in range(4)], "g_level": gL}))
+    st = data.load_predictions(); src_y = st[st.env == "banglabait:news"].drop_duplicates("row_id").set_index("row_id").label.astype(float)
+    pa = pool[pool.env == "banglabait:news"].set_index("row_id").y_r6.astype(float)
+    src_y = pd.concat([src_y, pa[~pa.index.isin(src_y.index)]])
+    sc = pd.read_parquet(paths.private_root() / "predictions" / "E19" / "blind_tfidf_scores.parquet")
+    scorers = {"tfidf_lr": sc[["row_id", "env", "seed", "p"]]}
+    scorers.update({k: v for k, v in _xcell_scorers().items() if "|" not in k})
+    mc, va, pt, bt, rel = e20.run(scorers, pool, anc, tr, src_y, rng, boot=300)
+    _ident_write("E37", mc, va, pt, bt, rel)
+    # audit transport per trigger level
+    c = _e27_core(); k, V = c["k"], c["variants"]
+    BIN = [v for v in V.columns if v != "audit_id" and set(np.unique(V[v].dropna())) <= {0.0, 1.0}]
+    MAIN = ["majority", "ds_hard", "llm_panel", "maj_a2a3_panel"]
+    rows = []
+    for b_ in ["facebook", "youtube", "news_nonanchor", "twitter", "gold"]:
+        smp = k[k.block == b_][["audit_id", "row_id"]].drop_duplicates("audit_id").merge(V, on="audit_id")
+        T = tr.reindex(smp.row_id).to_numpy()
+        for v in BIN:
+            ok = smp[v].notna().to_numpy() & ~np.isnan(T.astype(float))
+            t = e33.level_rate_test(smp[v].to_numpy(float)[ok], T[ok].astype(int), gT)
+            for l, d in t["levels"].items():
+                rows.append({"block": b_, "labels": v, "in_main": v in MAIN, "trigger": int(l), **d, "G": t["G"], "df": t["df"], "p_block": t["p"]})
+    lr = pd.DataFrame(rows)
+    pb = lr.drop_duplicates(["block", "labels"])[["block", "labels", "p_block"]].copy(); tgt = pb.block != "gold"
+    pb.loc[tgt, "p_block_holm"] = pb[tgt].groupby("labels").p_block.transform(lambda s: e33.holm(s.to_numpy()))
+    pb.loc[~tgt, "p_block_holm"] = pb.loc[~tgt, "p_block"]
+    _write("E37", "audit_trigger_rates.csv", lr.merge(pb[["block", "labels", "p_block_holm"]], on=["block", "labels"]))
+    _manifest("E37", t0, {"surrogate": "BanglaClick TRIGGER_LEVEL (0-3; missing -> 0)", "scorers": sorted(scorers),
+                          "bootstrap": "300 draws, as E20", "audit_test": "G-test of audit positive rate per trigger level against g_T, Holm over the four target blocks within each label construction"})
+
+
+def _contrast_table(preds_by_seed, test, ycol, pairs, rng, B=1000):
+    """pairs: list of (name_a, name_b); preds_by_seed: {name: array[seeds, n]}. Cluster-bootstrap AUROC contrasts."""
+    from . import e38
+    y = test[ycol].to_numpy(); cl = test.cluster_id.to_numpy(); out = []
+    for a_, b_ in pairs:
+        d, lo, hi, p, nb = e38.paired_boot(y, cl, preds_by_seed[a_], preds_by_seed[b_], rng, B)
+        out.append({"a": a_, "b": b_, "diff_auroc": d, "lo": lo, "hi": hi, "p": p, "draws": nb})
+    return out
+
+
+def E38():
+    """Hyperparameter sensitivity of the TF-IDF adaptation baselines (scope.e38)."""
+    from . import e38, e33
+    from joblib import Parallel, delayed
+    t0 = time.time(); pool = training_pool(); seeds = C["seeds"][:3]
+    jobs = [(lab, tgt, s) for lab in ("r6", "aligned") for tgt in e38.TARGETS for s in seeds]
+    out = Parallel(n_jobs=4, verbose=5)(delayed(e38.run_cell)(pool, *j) for j in jobs)
+    res = pd.DataFrame([r for o in out for r in o[0]])
+    P = {j: o[1] for j, o in zip(jobs, out)}
+    pdir = paths.private_root() / "predictions" / "E38"; pdir.mkdir(parents=True, exist_ok=True)
+    for (lab, tgt, s), d in P.items():
+        test = pool[pool.env == tgt]
+        for (proto, cfg), p in d.items():
+            pd.DataFrame({"row_id": test.row_id.to_numpy(), "p": p}).to_parquet(pdir / f"tfidf_lr__{proto}__{cfg}__{lab}__{tgt.replace(':', '-')}__s{s}.parquet", index=False)
+    _write("E38", "grid_results.csv", res)
+    sel = e38.select(res); _write("E38", "selected_configs.csv", sel)
+    # reproduction of the E10/E16 defaults
+    ref = pd.concat([pd.read_csv(OUT / "E10" / "loeo_tfidf_results.csv"), pd.read_csv(OUT / "E16" / "shift_baselines_results.csv")])
+    dfl = res[res.default].merge(ref, on=["label", "target", "protocol", "seed"], suffixes=("", "_ref"))
+    repro = {"rows_compared": int(len(dfl)), "max_abs_auroc_diff": float((dfl.auroc - dfl.auroc_ref).abs().max()),
+             "max_abs_nll_diff": float((dfl.nll - dfl.nll_ref).abs().max())}
+    # contrasts against source-only under the same selection rule
+    ip = inference_pool(); rng = np.random.default_rng(C["bootstrap_seed"] + 38); rows = []
+    for (lab, tgt), g in sel.groupby(["label", "target"]):
+        ycol = "y_r6" if lab == "r6" else "y_al"; test = ip[ip.env == tgt]
+        for rule in ("default", "deployable", "oracle"):
+            cfg = g[g.rule == rule].set_index("protocol").config
+            stack = {pr: np.vstack([P[(lab, tgt, s)][(pr, cfg[pr])] for s in seeds]) for pr in cfg.index}
+            for r in _contrast_table(stack, test, ycol, [(pr, "source_only") for pr in ("pooled_erm", "group_dro", "iw_source", "iw_pooled")], rng):
+                pr = r.pop("a")
+                rows.append({"label": lab, "target": tgt, "rule": rule, "protocol": pr, "config_method": cfg[pr], "config_source_only": cfg["source_only"], **r})
+    ct = pd.DataFrame(rows)
+    ct["p_holm"] = ct.groupby(["label", "rule"]).p.transform(lambda s: e33.holm(s.to_numpy()))
+    _write("E38", "contrasts_vs_source_only.csv", ct)
+    _write("E38", "summary.json", {**repro, **{f"{lab}_{rule}": {"n": int(len(g)), "sig_pos": int(((g.p_holm < .05) & (g.diff_auroc > 0)).sum()),
+                                                                    "sig_neg": int(((g.p_holm < .05) & (g.diff_auroc < 0)).sum()),
+                                                                    "max_diff": float(g.diff_auroc.max()), "median_diff": float(g.diff_auroc.median())}
+                                          for (lab, rule), g in ct.groupby(["label", "rule"])}})
+    _manifest("E38", t0, {"seeds": seeds, "grids": {"C": e38.C_GRID, "eta": e38.ETA_GRID, "clip": e38.CLIP_GRID},
+                          "selection": "deployable: validation NLL on the training pool's cluster-grouped 10% split (worst-environment NLL for group_dro); oracle: highest target AUROC (uses target labels)",
+                          "contrast": "AUROC(method) - AUROC(source_only) under the same rule, seed-averaged, 1,000-draw publisher/channel cluster bootstrap, Holm over 20 contrasts per label x rule"})
+
+
+def E39():
+    """TF-IDF LOEO with the regime-B aligned label redefined as the trigger proxy Y* = 1[trigger level >= 1]
+    (limitation: the aligned LOEO label used the level-2 proxy only). Protocols of E10 and E16; contrasts vs source-only."""
+    from . import train_cpu, e33
+    t0 = time.time(); pool = training_pool().copy(); tr = _trigger_series()
+    isB = pool.env.str.startswith("banglaclick").to_numpy()
+    pool.loc[isB, "y_al"] = (tr.reindex(pool.loc[isB, "row_id"]).to_numpy() >= 1).astype(float)
+    seeds = C["seeds"][:3]; pdir = paths.private_root() / "predictions" / "E39"
+    r1 = train_cpu.run_loeo(pool, seeds, label_sets=("aligned",), pred_dir=pdir)
+    r2 = train_cpu.run_shift_baselines(pool, seeds, label_sets=("aligned",), pred_dir=pdir)
+    res = pd.concat([r1, r2], ignore_index=True); res["label"] = "trigger"
+    _write("E39", "loeo_trigger_results.csv", res)
+    num = [c for c in res.columns if c not in ("label", "target", "protocol", "model", "seed")]
+    _write("E39", "loeo_trigger_summary.csv", res.groupby(["label", "target", "protocol", "model"])[num].mean().reset_index())
+    ip = inference_pool(); ip = ip.merge(pool[["row_id", "y_al"]].rename(columns={"y_al": "y_trig"}).drop_duplicates("row_id"), on="row_id", how="left")
+    rng = np.random.default_rng(C["bootstrap_seed"] + 39); rows = []
+    for tgt in train_cpu.TARGETS:
+        test = ip[ip.env == tgt]
+        load = lambda proto: np.vstack([pd.read_parquet(pdir / f"tfidf_lr__{proto}__aligned__{tgt.replace(':', '-')}__s{s}.parquet").set_index("row_id").p.reindex(test.row_id).to_numpy() for s in seeds])
+        stack = {pr: load(pr) for pr in ("source_only", "pooled_erm", "group_dro", "iw_source", "iw_pooled")}
+        for r in _contrast_table(stack, test, "y_trig", [(pr, "source_only") for pr in ("pooled_erm", "group_dro", "iw_source", "iw_pooled")], rng):
+            rows.append({"target": tgt, **r})
+    ct = pd.DataFrame(rows); ct["p_holm"] = e33.holm(ct.p.to_numpy())
+    _write("E39", "contrasts_vs_source_only.csv", ct)
+    _manifest("E39", t0, {"seeds": seeds, "label": "regime B: 1[TRIGGER_LEVEL >= 1]; regimes A and C: own labels",
+                          "contrast": "AUROC vs source_only, 1,000-draw cluster bootstrap, Holm over 20 contrasts"})
+
+
+EXPS.update({"E37": E37, "E38": E38, "E39": E39})
+
+
+def _gather_e40e41():
+    """Kaggle predictions of the E40/E41 units (kaggle_out/e40_e41). Kept out of _gather_predictions so that the
+    earlier experiments (E17, E28, ...) are unchanged when rerun."""
+    import glob, os
+    rows, seen = [], set()
+    for f in sorted(glob.glob(str(paths.private_root() / "kaggle_out" / "e40_e41" / "**" / "pred_*.parquet"), recursive=True)):
+        b = os.path.basename(f)
+        if b in seen:
+            continue
+        seen.add(b); parts = b[:-8].split("_", 5)
+        rows.append(dict(model=parts[1], protocol=parts[5] if len(parts) > 5 else "pooled_erm", label=parts[2],
+                         target=parts[3].replace("-", ":", 1), seed=int(parts[4][1:]), file=f, col="p_calibrated"))
+    return pd.DataFrame(rows)
+
+
+def E40():
+    """Group DRO step-size sensitivity for BanglaBERT: eta in {0.001, 0.01 (E10), 0.1, 1}, seeds 42/137/2718, each
+    step size contrasted with source-only BanglaBERT on the same seeds (paired publisher/channel cluster bootstrap,
+    scope.compare.cell, 1,000 draws). The units save no validation predictions, so no step size can be selected
+    without target labels; every step size is reported, and the best one per cell on target AUROC is an oracle bound."""
+    from . import compare
+    t0 = time.time(); seeds = list(C["seeds"][:3])
+    f = pd.concat([_gather_predictions(), _gather_e40e41()], ignore_index=True)
+    f = f[(f.model == "banglabert") & f.seed.isin(seeds) & (f.protocol.isin(["source_only", "group_dro"]) | f.protocol.str.startswith("group_dro_eta"))]
+    f = f.drop_duplicates(["protocol", "label", "target", "seed"])
+    f["eta"] = f.protocol.map(lambda p: 0.01 if p == "group_dro" else (float(p.split("eta")[1]) if "eta" in p else np.nan))
+    pidx = inference_pool().set_index("row_id"); rng = np.random.default_rng(C["bootstrap_seed"] + 40); out, rows = [], []
+    for (lab, tgt), g in f.groupby(["label", "target"]):
+        if "source_only" not in set(g.protocol):
+            continue
+        ref_ids = pd.read_parquet(g[g.protocol == "source_only"].iloc[0].file).row_id.to_numpy(); preds = {}
+        for _, r in g.sort_values("seed").iterrows():
+            preds.setdefault(r.protocol, []).append(pd.read_parquet(r.file).set_index("row_id").loc[ref_ids][r.col].to_numpy())
+        ycol = "y_r6" if lab == "r6" else "y_al"; y = pidx.loc[ref_ids, ycol].to_numpy()
+        for pr, ps in preds.items():
+            for s, p in zip(sorted(g[g.protocol == pr].seed), ps):
+                m = M.all_metrics(y, p, hard=y); m.update(label=lab, target=tgt, protocol=pr, seed=s,
+                                                           eta=0.01 if pr == "group_dro" else (float(pr.split("eta")[1]) if "eta" in pr else np.nan))
+                rows.append(m)
+        cr = compare.cell(preds, y, pidx.loc[ref_ids, "cluster_id"].to_numpy(), "source_only", 1000, rng)
+        cr.insert(0, "target", tgt); cr.insert(0, "label", lab)
+        cr["n_seeds"] = cr.protocol.map({k: len(v) for k, v in preds.items()}); out.append(cr)
+    ct = pd.concat(out, ignore_index=True); ct["p_holm"] = np.nan
+    fam = ct.p_wald.notna()
+    for mt, g in ct[fam].groupby("metric"):
+        ct.loc[g.index, "p_holm"] = compare.holm(g.p_wald.to_numpy())
+    res = pd.DataFrame(rows)
+    _write("E40", "dro_eta_results.csv", res)
+    _write("E40", "dro_eta_summary.csv", res.groupby(["label", "target", "protocol", "eta"]).mean(numeric_only=True).reset_index())
+    _write("E40", "contrasts_vs_source_only.csv", ct)
+    _manifest("E40", t0, {"seeds": seeds, "model": "banglabert", "etas": sorted(f.eta.dropna().unique().tolist()),
+                          "reference": "source_only (same seeds)", "multiplicity": "Holm within metric over all (eta, label, target) contrasts",
+                          "selection": "none without target labels (no validation predictions saved); oracle = max target AUROC"})
+
+
+def E41():
+    """E28 ablation contrasts for the transformers with all five seeds (E28 used the first three): seeds 31415/65537
+    of the ablations come from the E41 Kaggle units, those of the full cut-point model from E29. Output in E41;
+    the three-seed E28 result is kept unchanged."""
+    from . import compare
+    t0 = time.time(); seeds = list(C["seeds"])
+    files = pd.concat([_gather_predictions(), _gather_e40e41()], ignore_index=True)
+    files = files[files.model.isin(["banglabert", "xlmr"]) & files.seed.isin(seeds)].drop_duplicates(["model", "protocol", "label", "target", "seed"])
+    pidx = inference_pool().set_index("row_id"); rng = np.random.default_rng(C["bootstrap_seed"] + 41); out = []
+    keep_p = ["latent_cuts", "latent_noanchor", "regime_bias", "same_regime", "pooled_erm", "source_only"]
+    for (model, lab, tgt), g in files[files.protocol.isin(keep_p)].groupby(["model", "label", "target"]):
+        if "latent_cuts" not in set(g.protocol):
+            continue
+        ref_ids = pd.read_parquet(g[g.protocol == "latent_cuts"].iloc[0].file).row_id.to_numpy(); preds = {}
+        for _, r in g.sort_values("seed").iterrows():
+            preds.setdefault(r.protocol, []).append(pd.read_parquet(r.file).set_index("row_id").loc[ref_ids][r.col].to_numpy())
+        ycol = "y_r6" if lab == "r6" else "y_al"
+        cr = compare.cell(preds, pidx.loc[ref_ids, ycol].to_numpy(), pidx.loc[ref_ids, "cluster_id"].to_numpy(), "latent_cuts", 1000, rng)
+        cr.insert(0, "target", tgt); cr.insert(0, "label", lab); cr.insert(0, "model", model)
+        cr["n_seeds"] = cr.protocol.map({k: len(v) for k, v in preds.items()}); out.append(cr)
+    ct = pd.concat(out, ignore_index=True); ct["p_holm"] = np.nan
+    fam = ct.protocol.isin(["latent_noanchor", "regime_bias", "same_regime"]) & ct.p_wald.notna()
+    for (m_, mt), g in ct[fam].groupby(["model", "metric"]):
+        ct.loc[g.index, "p_holm"] = compare.holm(g.p_wald.to_numpy())
+    _write("E41", "ablation_contrasts_vs_latent_cuts_transformers.csv", ct)
+    _manifest("E41", t0, {"seeds": seeds, "models": ["banglabert", "xlmr"], "reference": "latent_cuts", "draws": 1000,
+                          "multiplicity": "as E28 (Holm within model x metric over the three ablations)",
+                          "inputs": "E10/E28/E29 Kaggle predictions plus E41 units (kaggle_out/e40_e41)"})
+
+
+EXPS.update({"E40": E40, "E41": E41})
+
 if __name__ == "__main__":
     todo = sys.argv[1:] or ["all"]
     if todo == ["all"]:

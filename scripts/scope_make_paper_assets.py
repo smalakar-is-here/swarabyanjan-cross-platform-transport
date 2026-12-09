@@ -41,7 +41,8 @@ def save(fig, name):
 def tex_table(df, name, caption, label, colfmt=None, notes=None, wide=False):
     colfmt = colfmt or "l" + "r" * (df.shape[1] - 1)
     env = "table*" if wide else "table"
-    lines = [r"\begin{" + env + "}[!htbp]", r"\centering", r"\caption{" + caption + "}", r"\label{" + label + "}",
+    # CAS floats take key-value options; a bare [!htbp] is not honoured
+    lines = [r"\begin{" + env + "}[pos=htbp]", r"\centering", r"\caption{" + caption + "}", r"\label{" + label + "}",
              r"\footnotesize", r"\setlength{\tabcolsep}{3.5pt}", r"\begin{adjustbox}{max width=\linewidth}", r"\begin{tabular}{" + colfmt + "}", r"\toprule",
              " & ".join(df.columns) + r" \\", r"\midrule"]
     for _, row in df.iterrows():
@@ -1518,6 +1519,13 @@ if (R / "E35/summary.json").exists():
 W = ""
 if (R / "E28/ablation_contrasts_vs_latent_cuts_transformers.csv").exists():
     a28 = pd.read_csv(R / "E28/ablation_contrasts_vs_latent_cuts_transformers.csv")
+    ABL_SEEDS = "the three seeds the ablations were run with (42, 137, 2718)"
+    _f41 = R / "E41/ablation_contrasts_vs_latent_cuts_transformers.csv"
+    if _f41.exists():  # five-seed rerun (E41); used only when every ablation contrast has all five seeds
+        _a41 = pd.read_csv(_f41)
+        if (_a41[_a41.protocol.isin(["regime_bias", "latent_noanchor", "same_regime"])].n_seeds == 5).all():
+            a28 = _a41; ABL_SEEDS = "all five seeds"
+    W += nm("AblTfSeeds", "five" if ABL_SEEDS == "all five seeds" else "three")
     ts_ = pd.read_csv(R / "E10/loeo_transformer_summary.csv")
     AB = [("regime_bias", r"$-$cuts", "NoCut"), ("latent_noanchor", r"$-$anchors", "NoAnc"), ("same_regime", r"$-$other reg.", "Same"),
           ("pooled_erm", "Pooled ERM", "Pool"), ("source_only", "Source", "Src")]
@@ -1542,7 +1550,7 @@ if (R / "E28/ablation_contrasts_vs_latent_cuts_transformers.csv").exists():
                         r.append(s)
                     rows.append(r)
     tex_table(pd.DataFrame(rows, columns=["Model", "Label", "Target", "Metric", "Full"] + [n for _, n, _ in AB]), "tab_ablation_tf",
-              r"Ablation of the regime cut-point model for the transformers (leave-one-environment-out). \emph{Full}: the cut-point model, mean over five seeds. Other columns: protocol minus full model on the three seeds the ablations were run with (42, 137, 2718), paired by item; positive AUROC and negative NLL differences favour the ablated or alternative protocol. $^{*}$Holm-adjusted $p<0.05$ (paired publisher/channel-cluster bootstrap, 1,000 draws; family: the three ablations within model and metric). Columns as in Table~\ref{tab:ablation}.",
+              r"Ablation of the regime cut-point model for the transformers (leave-one-environment-out). \emph{Full}: the cut-point model, mean over five seeds. Other columns: protocol minus full model on " + ABL_SEEDS + r", paired by item; positive AUROC and negative NLL differences favour the ablated or alternative protocol. $^{*}$Holm-adjusted $p<0.05$ (paired publisher/channel-cluster bootstrap, 1,000 draws; family: the three ablations within model and metric). Columns as in Table~\ref{tab:ablation}.",
               "tab:ablationtf", "llll" + "r" * (1 + len(AB)), wide=True)
     fam = a28[a28.protocol.isin(["regime_bias", "latent_noanchor", "same_regime"]) & a28.p_holm.notna()]
     for _, c_ in a28[a28.metric.isin(["auroc", "nll"])].iterrows():
@@ -1573,3 +1581,91 @@ W += nm("SeedSdMaxWhere", f"{MNAME[_mx[0]]} {PNAME[_mx[3]]} on {ENAME[_mx[2]]}" 
 with open(PAPER / "numbers.tex", "a", encoding="utf-8") as fh:
     fh.write(W)
 print("seed-variation macros written")
+
+# ---------------------------------------------------------------- E38: tuning of the TF-IDF adaptation baselines
+if (R / "E38/contrasts_vs_source_only.csv").exists():
+    W = ""
+    _c = pd.read_csv(R / "E38/contrasts_vs_source_only.csv")
+    _s = json.loads((R / "E38/summary.json").read_text())
+    _sig = _c[_c.p_holm < 0.05]
+    W += nm("TuneN", str(int((_c.rule == "deployable").sum())))
+    for rule, key in (("default", "Def"), ("deployable", "Dep"), ("oracle", "Orc")):
+        s_ = _sig[_sig.rule == rule]
+        W += nm(f"Tune{key}SigPos", str(int((s_.diff_auroc > 0).sum()))) + nm(f"Tune{key}SigNeg", str(int((s_.diff_auroc < 0).sum())))
+        W += nm(f"Tune{key}SigPosTw", str(int(((s_.diff_auroc > 0) & (s_.target == "banglaclick:twitter")).sum())))
+        W += nm(f"Tune{key}SigNegFb", str(int(((s_.diff_auroc < 0) & (s_.target == "banglaclick:facebook")).sum())))
+    _o = _c[(_c.rule == "oracle") & (_c.target != "banglaclick:twitter")]
+    W += nm("TuneOrcMaxNonTw", f"{_o.diff_auroc.max():+.3f}")
+    _w = _c[_c.rule == "deployable"].sort_values("diff_auroc").iloc[0]
+    _cfg = _w.config_method
+    W += nm("TuneDepWorst", f"{_w.diff_auroc:+.3f}") + nm("TuneDepWorstCfg", ("$\\nu=" + _cfg[4:] + "$") if _cfg.startswith("eta=") else _cfg)
+    W += nm("TuneDepWorstWhere", ENAME[_w.target]) + nm("TuneDepWorstProto", _w.protocol.replace("_", " "))
+    _m, _e = f"{_s['max_abs_auroc_diff']:.0e}".split("e")
+    W += nm("TuneReproMaxDiff", f"{_m}\\times10^{{{int(_e)}}}")
+    W += nm("TuneNConfigs", str(int(pd.read_csv(R / "E38/grid_results.csv").groupby(["protocol", "config"]).ngroups)))
+    with open(PAPER / "numbers.tex", "a", encoding="utf-8") as fh:
+        fh.write(W)
+    print("E38 macros written;", W.count("newcommand"), "macros")
+
+# ---------------------------------------------------------------- E39: LOEO training under the trigger proxy of the source construct
+if (R / "E39/contrasts_vs_source_only.csv").exists():
+    W = ""
+    _c = pd.read_csv(R / "E39/contrasts_vs_source_only.csv"); _s = _c[_c.p_holm < 0.05]
+    W += nm("TrigN", str(len(_c))) + nm("TrigSigPos", str(int((_s.diff_auroc > 0).sum()))) + nm("TrigSigNeg", str(int((_s.diff_auroc < 0).sum())))
+    W += nm("TrigSigPosTw", str(int(((_s.diff_auroc > 0) & (_s.target == "banglaclick:twitter")).sum())))
+    W += nm("TrigSigNegFb", str(int(((_s.diff_auroc < 0) & (_s.target == "banglaclick:facebook")).sum())))
+    _o = _s[(_s.diff_auroc > 0) & (_s.target != "banglaclick:twitter")]
+    W += nm("TrigOtherGainN", str(len(_o)))
+    if len(_o):
+        r_ = _o.iloc[0]
+        W += nm("TrigOtherGain", f"{r_.diff_auroc:+.3f}") + nm("TrigOtherGainWhere", ENAME[r_.target]) + nm("TrigOtherGainP", f"{r_.p_holm:.3f}")
+    with open(PAPER / "numbers.tex", "a", encoding="utf-8") as fh:
+        fh.write(W)
+    print("E39 macros written;", W.count("newcommand"), "macros")
+
+# ---------------------------------------------------------------- E37: identification and transport with the lure-trigger link
+if (R / "E37/identified_sets_summary.csv").exists():
+    W = ""
+    _k = ["scorer", "env"]; _cols = _k + ["auroc_ALM_cs_lo", "auroc_ALM_cs_hi"]
+    _m = pd.read_csv(R / "E20/identified_sets_summary.csv")[_cols].merge(pd.read_csv(R / "E37/identified_sets_summary.csv")[_cols], on=_k, suffixes=("_l", "_t"))
+    _d = (_m.auroc_ALM_cs_lo_t - _m.auroc_ALM_cs_lo_l).abs()
+    W += nm("TrLinkLoMin", f3(_m.auroc_ALM_cs_lo_t.min())) + nm("TrLinkLoMaxShift", f3(_d.max())) + nm("TrLinkLoMedShift", f3(_d.median()))
+    _vt = pd.read_csv(R / "E37/validation_summary.csv"); _vl = pd.read_csv(R / "E20/validation_summary.csv")
+    _vt, _vl = _vt[_vt.metric == "auroc"], _vl[_vl.metric == "auroc"]
+    W += nm("TrLinkWidthMin", f"{_vt.width_ALM.min():.2f}") + nm("TrLinkWidthMax", f"{_vt.width_ALM.max():.2f}")
+    W += nm("LvLinkWidthMin", f"{_vl.width_ALM.min():.2f}") + nm("LvLinkWidthMax", f"{_vl.width_ALM.max():.2f}")
+    W += nm("TrLinkCovMin", f"{100 * _vt.coverage_ALM.min():.0f}")
+    _a = pd.read_csv(R / "E37/audit_trigger_rates.csv").drop_duplicates(["block", "labels"])
+    _a = _a[_a.in_main]
+    # constructions that reproduce the trigger link on the gold anchors (as for the level link in the text)
+    _ok = set(_a[(_a.block == "gold") & (_a.p_block_holm >= 0.05)].labels)
+    W += nm("TrLinkNConstr", str(_a.labels.nunique())) + nm("TrLinkNGoldOk", str(len(_ok)))
+    W += nm("TrLinkGoldOkFbPMin", f"{_a[(_a.block == 'facebook') & _a.labels.isin(_ok)].p_block_holm.min():.2f}")
+    W += nm("TrLinkGoldOkYtTwPMax", f"{_a[_a.block.isin(['youtube', 'twitter']) & _a.labels.isin(_ok)].p_block_holm.max():.1e}".replace("e-0", "\\times10^{-") + "}")
+    _a = _a[_a.labels.isin(_ok)]
+    for blk, key in (("facebook", "Fb"), ("youtube", "Yt"), ("twitter", "Tw"), ("news_nonanchor", "NewsNa")):
+        W += nm(f"TrLinkReject{key}", str(int((_a[_a.block == blk].p_block_holm < 0.05).sum())))
+    with open(PAPER / "numbers.tex", "a", encoding="utf-8") as fh:
+        fh.write(W)
+    print("E37 macros written;", W.count("newcommand"), "macros")
+
+# ---------------------------------------------------------------- E40: Group DRO step-size sensitivity, BanglaBERT
+if (R / "E40/contrasts_vs_source_only.csv").exists():
+    W = ""
+    _c = pd.read_csv(R / "E40/contrasts_vs_source_only.csv"); _c = _c[_c.metric == "auroc"].copy()
+    _c["eta"] = _c.protocol.map(lambda p: 0.01 if p == "group_dro" else float(p.split("eta")[1]))
+    _s = _c[_c.p_holm < 0.05]
+    W += nm("EtaGrid", ", ".join(f"{e:g}" for e in sorted(_c.eta.unique())))
+    W += nm("EtaN", str(len(_c))) + nm("EtaSigPos", str(int((_s["diff"] > 0).sum()))) + nm("EtaSigNeg", str(int((_s["diff"] < 0).sum())))
+    W += nm("EtaSigPosTw", str(int(((_s["diff"] > 0) & (_s.target == "banglaclick:twitter")).sum())))
+    _o = _s[(_s["diff"] > 0) & (_s.target != "banglaclick:twitter")]
+    W += nm("EtaOtherGainN", str(len(_o)))
+    if len(_o):
+        r_ = _o.iloc[0]
+        W += nm("EtaOtherGain", f"{r_['diff']:+.3f}") + nm("EtaOtherGainWhere", ENAME[r_.target]) + nm("EtaOtherGainEta", f"{r_.eta:g}")
+        W += nm("EtaOtherGainLabel", "$Y$" if r_.label == "r6" else "$Y^{\star}$")
+    _d = _c[_c.eta == 0.01].set_index(["label", "target"])["diff"]
+    W += nm("EtaDefaultMaxNonTw", f"{_d[[i for i in _d.index if i[1] != 'banglaclick:twitter']].max():+.3f}")
+    with open(PAPER / "numbers.tex", "a", encoding="utf-8") as fh:
+        fh.write(W)
+    print("E40 macros written;", W.count("newcommand"), "macros")

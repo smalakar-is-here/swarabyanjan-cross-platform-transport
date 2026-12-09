@@ -1,0 +1,27 @@
+{
+ "experiment": "E39",
+ "scope_version": "1.0.0",
+ "wall_seconds": 1216.8,
+ "config_sha256": "22053e3efd0c674c5db8aa24a4855b991b235dbae24125e161d11874d12aa2a4",
+ "python": "3.13.3",
+ "platform": "Windows-11-10.0.26300-SP0",
+ "versions": {
+  "numpy": "2.5.5",
+  "pandas": "2.3.3",
+  "scikit-learn": "1.6.1",
+  "scipy": "1.16.3",
+  "statsmodels": "0.14.6"
+ },
+ "outputs": [
+  "contrasts_vs_source_only.csv",
+  "loeo_trigger_results.csv",
+  "loeo_trigger_summary.csv"
+ ],
+ "seeds": [
+  42,
+  137,
+  2718
+ ],
+ "label": "regime B: 1[TRIGGER_LEVEL >= 1]; regimes A and C: own labels",
+ "contrast": "AUROC vs source_only, 1,000-draw cluster bootstrap, Holm over 20 contrasts"
+}

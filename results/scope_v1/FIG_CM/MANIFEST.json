@@ -1,0 +1,11 @@
+{
+  "script": "scripts/scope_make_confusion_figures.py",
+  "time": "2026-12-04T04:28:34",
+  "model": "banglabert",
+  "threshold": 0.5,
+  "probability": "seed-mean temperature-calibrated probability (5 seeds)",
+  "outputs": {
+    "anchor_confusion.csv": "c34439a6f2fce9e85fbfcd98d3dc7eb7f78f75e6678c8a0687dd1eae9b135090",
+    "detector_confusion.csv": "e6fd4171e22e06618a0ed9cbb9fdabfa43180010e7500c31f5b992ad0757e9fd"
+  }
+}

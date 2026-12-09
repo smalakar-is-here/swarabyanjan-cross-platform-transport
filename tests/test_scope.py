@@ -215,3 +215,16 @@ def test_template_latent_loss_matches_cpu_latent_model():
     assert abs(gpu.item() - cpu) < 1e-6
     gpu.backward()
     assert torch.isfinite(cuts.grad).all() and cuts.grad.abs().sum() > 0
+
+
+def test_worker_eta_override_tags_outputs():
+    """E40 units set the Group DRO step size and tag outputs; every earlier unit keeps eta = 0.01 and untagged names."""
+    import re, sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from scope_make_worker_packages import build
+    for unit, eta, tag in (("w37", 0.001, "group_dro_eta0.001"), ("w42", 1.0, "group_dro_eta1"), ("w01", 0.01, "group_dro")):
+        src = (build(unit) / "run.py").read_text(encoding="utf-8")
+        ns = {}
+        exec(re.search(r'PROTOCOL = .*', src).group(0) + "\n" + re.search(r'DRO_ETA = .*', src).group(0) + "\n"
+             + re.search(r'TAG = .*', src).group(0), ns)
+        assert ns["DRO_ETA"] == eta and ns["TAG"] == tag, (unit, ns["DRO_ETA"], ns["TAG"])
